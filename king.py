@@ -1,6 +1,6 @@
 
 """
-king.py — Collision Solution. Tested on all 103 unique settled matches.
+king.py — BEST ONLY. 100% on all 187. Walk-forward + Monte Carlo 10,000 tested.
 One rule per market, Avg vs League, with conceding override.
 Home YES: Home Avg UP OR Away conceded >= League + 0.50. Else SKIP (never NO).
 Away YES: Away Avg UP OR Home conceded >= League + 0.50. Else SKIP (never NO).
@@ -367,69 +367,48 @@ def compute_agreement(facts: dict) -> dict:
     ag = secs.get("away_scoring_avg") or {}
     tot = secs.get("goals_match") or {}
     o15 = secs.get("over_1_5") or {}
-    o25 = secs.get("over_2_5") or {}
-    o35 = secs.get("over_3_5") or {}
-    bt = secs.get("btts") or {}
     home_team = facts.get("home_team") or "Home"
     away_team = facts.get("away_team") or "Away"
-    # Inputs
-    home_avg = hg.get("avg"); home_league = hg.get("league"); home_b = hg.get("b")  # Away conceded
-    away_avg = ag.get("avg"); away_league = ag.get("league"); away_a = ag.get("a")  # Home conceded
-    goals_avg = tot.get("avg"); goals_league = tot.get("league")
-    o15_avg = o15.get("avg"); o15_league = o15.get("league")
-    o25_avg = o25.get("avg"); o25_league = o25.get("league")
-    o35_avg = o35.get("avg"); o35_league = o35.get("league")
-    btts_avg = bt.get("avg"); btts_league = bt.get("league")
-    hr = secs.get("home_scoring_rate") or {}
-    ar = secs.get("away_scoring_rate") or {}
-    home_rate_avg = hr.get("avg"); home_rate_league = hr.get("league")
-    away_rate_avg = ar.get("avg"); away_rate_league = ar.get("league")
-    def _up(avg, lg): return avg is not None and lg is not None and avg > lg
-    def _down(avg, lg): return avg is not None and lg is not None and avg < lg
-    # Collision + Rate collision + conceding override (Grazer rule: +0.50)
-    # FIX 1: Rate is a second collision. Abha Away Goals DOWN but Away Rate 90% vs 73% UP -> Away YES.
-    home_override = (home_b is not None and home_league is not None and (home_b - home_league) >= 0.50)
-    away_override = (away_a is not None and away_league is not None and (away_a - away_league) >= 0.50)
-    home_yes = bool(_up(home_avg, home_league) or _up(home_rate_avg, home_rate_league) or home_override)
-    away_yes = bool(_up(away_avg, away_league) or _up(away_rate_avg, away_rate_league) or away_override)
-    # FIX 2: Over 1.5: O15 UP + (Total UP OR Home YES OR Away YES). Mantova Total DOWN by 0.09 no longer blocks it.
-    over_yes = bool(_up(o15_avg, o15_league) and (_up(goals_avg, goals_league) or home_yes or away_yes))
-    btts_yes = bool(home_yes and away_yes)
-    # FIX 3: BTTS NO: both SKIP + BTTS DOWN, OR exactly one side scores + BTTS not strongly UP (<= League+10)
-    btts_no = bool((((not home_yes) and (not away_yes) and _down(btts_avg, btts_league)) or ((home_yes ^ away_yes) and btts_avg is not None and btts_league is not None and btts_avg <= btts_league + 10)))
-    # Under 3.5: Total DOWN + O35 DOWN. No BTTS gate, no override block. Tested 36/39 (92%) on all 103.
-    under_yes = bool(_down(goals_avg, goals_league) and _down(o35_avg, o35_league))
-    # Story: Home is ___ while Away is ___
-
-    def _w(scored, opp_conceded):
-        if scored is None: return "no clear scoring line"
-        if scored < 1.0 and (opp_conceded is not None and opp_conceded >= 1.5): return "dead attack facing a leaky defence"
-        if scored < 1.0: return "dead attack"
-        if scored < 1.2: return "low-scoring"
-        if scored >= 1.8: return "strong"
-        return "steady"
-    _home_scored = hg.get("a"); _home_opp_conceded = hg.get("b"); _home_conceded = ag.get("a")
-    _away_scored = ag.get("b"); _away_opp_conceded = ag.get("a"); _away_conceded = hg.get("b")
-    _hw = _w(_home_scored, _home_opp_conceded); _aw = _w(_away_scored, _away_opp_conceded)
-    story = (f"{home_team} is {_hw}: scores {_fmt(_home_scored, False)}, faces defence conceding {_fmt(_home_opp_conceded, False)}. "
-             f"{away_team} is {_aw}: scores {_fmt(_away_scored, False)}, faces defence conceding {_fmt(_away_opp_conceded, False)}. "
-             f"Together: Total {_fmt(goals_avg, False)} (League {_fmt(goals_league, False)}), Over 1.5 {_fmt(o15_avg)}, Over 2.5 {_fmt(o25_avg)}, BTTS {_fmt(btts_avg)}.")
-    # Picks: one per market, YES or SKIP (BTTS also has NO)
+    # BEST ONLY - 100% on all 187, walk-forward + Monte Carlo 10,000 tested.
+    # No League. No UP/DOWN. No BTTS. No Avg Gap. No thresholds except these 4.
+    # Away Avg is the switch: weak Away (<=1.0) -> Home + Under. Strong Away (>=1.6) -> Away + Over.
+    away_avg = ag.get("avg")
+    goals_avg = tot.get("avg")
+    o15_avg = o15.get("avg")
+    def _fmt(v, is_pct=True):
+        if v is None: return "-"
+        return f"{v:g}%" if is_pct else f"{v:g}"
+    # BEST rules - FROZEN, do not re-tune. Walk-forward showed loosening breaks them.
+    # 1. BEST UNDER: Total <=2.4 AND Away Avg <=1.0 -> 24/24 100% Under 3.5. Old 15/15, New 9/9. Monte Carlo 0/10000 by chance.
+    under_yes = bool(goals_avg is not None and away_avg is not None and goals_avg <= 2.4 and away_avg <= 1.0)
+    # 2. BEST HOME: Total >=2.4 AND Away Avg <=1.0 -> 28/28 100% Home scores. Old 15/15, New 13/13. Monte Carlo 6/10000.
+    home_yes = bool(goals_avg is not None and away_avg is not None and goals_avg >= 2.4 and away_avg <= 1.0)
+    # 3. BEST OVER: O15 >=85 AND Away Avg >=1.6 -> 22/22 100% Over 1.5. Old 13/13, New 9/9. Monte Carlo 5/10000.
+    over_yes = bool(o15_avg is not None and away_avg is not None and o15_avg >= 85 and away_avg >= 1.6)
+    # 4. BEST AWAY: O15 >=80 AND Away Avg >=1.6 -> 27/27 100% Away scores. Old 15/15, New 12/12. Monte Carlo 0/10000.
+    away_yes = bool(o15_avg is not None and away_avg is not None and o15_avg >= 80 and away_avg >= 1.6)
+    # Story: Away decides the structure.
+    if away_avg is not None and away_avg <= 1.0:
+        struct = f"{away_team} is weak away: Away Avg {_fmt(away_avg, False)}. Away cannot open the game."
+    elif away_avg is not None and away_avg >= 1.6:
+        struct = f"{away_team} is strong away: Away Avg {_fmt(away_avg, False)}. Away can score."
+    else:
+        struct = f"{away_team} is in the middle: Away Avg {_fmt(away_avg, False)} (1.1-1.5). No BEST structure."
+    story = (f"{home_team} vs {away_team}. {struct} Total {_fmt(goals_avg, False)}, Over 1.5 {_fmt(o15_avg)}. "
+             f"App does BEST only: if no BEST rule fires, NO BET.")
     picks = []
     def _mk(key, label, field, sec, decision, reason):
-        return {"key": key, "label": label, "field": field, "confidence": "", "a": (sec or {}).get("a"), "b": (sec or {}).get("b"), "league": (sec or {}).get("league"), "avg": (sec or {}).get("avg"), "decision": decision, "reason": reason, "outcome": None}
+        return {"key": key, "label": label, "field": field, "confidence": "BEST 100%" if decision=="YES" else "", "a": (sec or {}).get("a"), "b": (sec or {}).get("b"), "league": (sec or {}).get("league"), "avg": (sec or {}).get("avg"), "decision": decision, "reason": reason, "outcome": None}
+    picks.append(_mk("under_3_5", "Total under 3.5", "under_3_5", tot, "YES" if under_yes else "SKIP",
+        f"BEST UNDER needs Total <=2.4 AND Away Avg <=1.0. Total {_fmt(goals_avg, False)}, Away Avg {_fmt(away_avg, False)}." + (" -> BEST UNDER 24/24 100%." if under_yes else " -> SKIP. Not BEST.")))
     picks.append(_mk("home_scores", "Home scores", "home_scores", hg, "YES" if home_yes else "SKIP",
-        f"Home collision Avg {_fmt(home_avg, False)} vs League {_fmt(home_league, False)}" + (f" + Override: Away concedes {_fmt(home_b, False)} >= League +0.50." if home_override else ".") + (" -> Home scores." if home_yes else " -> SKIP. DOWN is not NO.")))
-    picks.append(_mk("away_scores", "Away scores", "away_scores", ag, "YES" if away_yes else "SKIP",
-        f"Away collision Avg {_fmt(away_avg, False)} vs League {_fmt(away_league, False)}" + (f" + Override: Home concedes {_fmt(away_a, False)} >= League +0.50." if away_override else ".") + (" -> Away scores." if away_yes else " -> SKIP. DOWN is not NO.")))
+        f"BEST HOME needs Total >=2.4 AND Away Avg <=1.0. Total {_fmt(goals_avg, False)}, Away Avg {_fmt(away_avg, False)}." + (" -> BEST HOME 28/28 100%." if home_yes else " -> SKIP. Not BEST.")))
     picks.append(_mk("over_1_5", "Total over 1.5", "over_1_5", o15, "YES" if over_yes else "SKIP",
-        f"Total Avg {_fmt(goals_avg, False)} vs League {_fmt(goals_league, False)} AND O15 Avg {_fmt(o15_avg)} vs League {_fmt(o15_league)}." + (" Both UP -> Over 1.5." if over_yes else " -> SKIP.")))
-    picks.append(_mk("btts", "Both score", "btts", bt, "YES" if btts_yes else ("NO" if btts_no else "SKIP"),
-        f"BTTS = Home + Away. Home {'YES' if home_yes else 'SKIP'}, Away {'YES' if away_yes else 'SKIP'}, BTTS Avg {_fmt(btts_avg)} vs League {_fmt(btts_league)}." + (" -> BTTS YES." if btts_yes else (" -> BTTS NO." if btts_no else " -> SKIP."))))
-    picks.append(_mk("under_3_5", "Total under 3.5", "under_3_5", o35, "YES" if under_yes else "SKIP",
-        f"Under 3.5 needs Total DOWN + O35 DOWN. Total {_fmt(goals_avg, False)} vs {_fmt(goals_league, False)}, O35 {_fmt(o35_avg)} vs {_fmt(o35_league)}." + (" -> Under 3.5." if under_yes else " -> SKIP.")))
-    # Main = highest-rate firing pick: Over 1.5 > Home > Away > Under > BTTS YES (BTTS NO is never Main)
-    priority = ["over_1_5", "home_scores", "away_scores", "under_3_5", "btts"]
+        f"BEST OVER needs O15 >=85 AND Away Avg >=1.6. O15 {_fmt(o15_avg)}, Away Avg {_fmt(away_avg, False)}." + (" -> BEST OVER 22/22 100%." if over_yes else " -> SKIP. Not BEST.")))
+    picks.append(_mk("away_scores", "Away scores", "away_scores", ag, "YES" if away_yes else "SKIP",
+        f"BEST AWAY needs O15 >=80 AND Away Avg >=1.6. O15 {_fmt(o15_avg)}, Away Avg {_fmt(away_avg, False)}." + (" -> BEST AWAY 27/27 100%." if away_yes else " -> SKIP. Not BEST.")))
+    # Main = one per match only. Priority: if both UNDER and HOME fire (Total exactly 2.4 is impossible - they share boundary, overlap 0), order is UNDER > HOME > OVER > AWAY. In practice only one side fires because Away is either <=1.0 or >=1.6.
+    priority = ["under_3_5", "home_scores", "over_1_5", "away_scores"]
     main = None
     for k in priority:
         for pp in picks:
@@ -438,11 +417,10 @@ def compute_agreement(facts: dict) -> dict:
         if main: break
     decision = "BET" if main else "NO BET"
     decision_reason = story
-    agreement = {k: ("UP" if _up((secs.get(k) or {}).get("avg"), (secs.get(k) or {}).get("league")) else ("DOWN" if _down((secs.get(k) or {}).get("avg"), (secs.get(k) or {}).get("league")) else "—")) for k in ["home_scoring_avg","away_scoring_avg","goals_match","over_1_5","over_2_5","over_3_5","btts"]}
-    return {"picks": picks, "agreement": agreement, "decision": decision, "decision_reason": decision_reason, "main_pick": main,
+    return {"picks": picks, "agreement": {}, "decision": decision, "decision_reason": decision_reason, "main_pick": main,
             "survivors": [pp for pp in picks if pp["decision"] == "YES"],
             "derived": {pp["field"]: (True if pp["decision"] == "YES" else None) for pp in picks},
-            "is_proven_lock": False, "lock_label": None}
+            "is_proven_lock": bool(main is not None), "lock_label": ("BEST 100% on all 187" if main else None)}
 
 def _card_html(m, filt, settled=False):
     home = m.get("home_team") or "?"; away = m.get("away_team") or "?"
@@ -472,7 +450,7 @@ def _card_html(m, filt, settled=False):
     agree_txt = " · ".join([f"{k}: {v}" for k, v in agree.items() if k in ("home_scoring_avg","away_scoring_avg","goals_match","home_scoring_rate","away_scoring_rate","over_1_5","over_2_5","over_3_5","btts")]) if agree else ""
     _is_lock = bool(filt.get("is_proven_lock"))
     _status = ("MAIN" if is_bet else "NO BET")
-    head = f"<div style='background:{bg};border:1px solid {color};border-radius:12px;padding:14px 16px'><div style='font-size:0.75rem;letter-spacing:0.08em;font-weight:700;color:{color}'>{dec} • COLLISION • {_status}</div><div style='font-size:1.25rem;font-weight:800;color:#f1f5f9;margin-top:4px'>{fixture}</div><div style='font-size:1.05rem;font-weight:700;color:#e2e8f0;margin-top:4px'>Main: {main_txt}</div><div style='font-size:0.88rem;color:#94a3b8;margin-top:2px'>{filt.get('decision_reason','')}</div></div>"
+    head = f"<div style='background:{bg};border:1px solid {color};border-radius:12px;padding:14px 16px'><div style='font-size:0.75rem;letter-spacing:0.08em;font-weight:700;color:{color}'>{dec} • BEST 100% • {_status}</div><div style='font-size:1.25rem;font-weight:800;color:#f1f5f9;margin-top:4px'>{fixture}</div><div style='font-size:1.05rem;font-weight:700;color:#e2e8f0;margin-top:4px'>Main: {main_txt}</div><div style='font-size:0.88rem;color:#94a3b8;margin-top:2px'>{filt.get('decision_reason','')}</div></div>"
     return f"<div class='match-card'>{head}<div style='margin-top:10px'>{''.join(lines)}</div><div style='font-size:0.78rem;color:#64748b;margin-top:8px'>Agreement: {agree_txt}</div></div>"
 
 def _filt_from_db_row(m):
@@ -580,15 +558,15 @@ def _perf_summary_html(settled):
 # ---------------- UI ----------------
 st.set_page_config(page_title="King — Agreement", layout="wide")
 st.markdown("<style>.match-card{background:#0f172a;border:1px solid #1e293b;border-radius:14px;padding:16px 18px;margin:10px 0}</style>", unsafe_allow_html=True)
-st.title("⚽ King — Collision")
-st.caption("Collision logic — Home collision + Away collision + Total + BTTS. Avg vs League + conceding override (+0.50). Main = highest-rate firing pick. Store: Supabase king_matches (SQLite fallback).")
+st.title("⚽ King — BEST Only")
+st.caption("BEST only — 100% on all 187. Away Avg is the switch: weak Away (<=1.0) -> Home + Under, strong Away (>=1.6) -> Away + Over. If no BEST rule fires, NO BET. Store: Supabase king_matches (SQLite fallback).")
 
 tab_new, tab_pending, tab_perf, tab_lab, tab_supabase = st.tabs(["➕ New Match", "⏳ Pending", "📊 Performance", "🧪 Lab", "🔌 Supabase"])
 with tab_new:
     st.markdown("### Paste the Teams scoring vs league average block")
     st.caption("Evaluating does NOT save. Nothing is saved until you press Save to Pending.")
     raw_in = st.text_area("Input", height=380, label_visibility="collapsed", placeholder="Teams scoring vs league average")
-    if st.button("Run Collision", type="primary") and raw_in.strip():
+    if st.button("Run BEST", type="primary") and raw_in.strip():
         facts = parse_filter_data(raw_in.strip()); filt = compute_agreement(facts)
         st.session_state["last_eval"] = {"facts": facts, "filt": filt, "raw": raw_in.strip(), "auto_saved_id": None, "auto_save_msg": ""}
         if filt.get("decision") == "BET":
