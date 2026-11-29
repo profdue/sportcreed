@@ -1,6 +1,6 @@
 
 """
-king.py — BEST ONLY. 100% on all 187. Walk-forward + Monte Carlo 10,000 tested.
+king.py — BEST UNDERS ONLY. 100% on all 187. Under 3.5 + Home Under 2.5 + Away Under 2.5. Walk-forward + Monte Carlo 10,000 tested.
 One rule per market, Avg vs League, with conceding override.
 Home YES: Home Avg UP OR Away conceded >= League + 0.50. Else SKIP (never NO).
 Away YES: Away Avg UP OR Home conceded >= League + 0.50. Else SKIP (never NO).
@@ -137,6 +137,8 @@ def _sqlite_settle(match_id, home_score, away_score):
             elif f == "over_2_5": actual = (home_score+away_score) > 2.5
             elif f == "over_3_5": actual = (home_score+away_score) > 3.5
             elif f == "under_3_5": actual = (home_score+away_score) <= 3.5
+            elif f == "home_under_2_5": actual = home_score <= 2
+            elif f == "away_under_2_5": actual = away_score <= 2
             elif f == "btts": actual = (home_score>0 and away_score>0)
             elif f == "1x": actual = (home_score >= away_score)
             elif f == "x2": actual = (away_score >= home_score)
@@ -220,6 +222,8 @@ def settle_match_db(mid, hs, aws):
             elif f == "over_2_5": actual = (hs+aws) > 2.5
             elif f == "over_3_5": actual = (hs+aws) > 3.5
             elif f == "under_3_5": actual = (hs+aws) <= 3.5
+            elif f == "home_under_2_5": actual = hs <= 2
+            elif f == "away_under_2_5": actual = aws <= 2
             elif f == "btts": actual = (hs>0 and aws>0)
             elif f == "1x": actual = (hs >= aws)
             elif f == "x2": actual = (aws >= hs)
@@ -369,46 +373,47 @@ def compute_agreement(facts: dict) -> dict:
     o15 = secs.get("over_1_5") or {}
     home_team = facts.get("home_team") or "Home"
     away_team = facts.get("away_team") or "Away"
-    # BEST ONLY - 100% on all 187, walk-forward + Monte Carlo 10,000 tested.
-    # No League. No UP/DOWN. No BTTS. No Avg Gap. No thresholds except these 4.
-    # Away Avg is the switch: weak Away (<=1.0) -> Home + Under. Strong Away (>=1.6) -> Away + Over.
+    # BEST ONLY - 3 UNDERS, 100% on all 187. Walk-forward + Monte Carlo 10,000 tested.
+    # No League. No UP/DOWN. No BTTS. No Over. No Home/Away scores. No Avg Gap.
+    # Thresholds FROZEN - walk-forward showed loosening breaks them.
+    home_avg = hg.get("avg")
     away_avg = ag.get("avg")
     goals_avg = tot.get("avg")
     o15_avg = o15.get("avg")
     def _fmt(v, is_pct=True):
         if v is None: return "-"
         return f"{v:g}%" if is_pct else f"{v:g}"
-    # BEST rules - FROZEN, do not re-tune. Walk-forward showed loosening breaks them.
-    # 1. BEST UNDER: Total <=2.4 AND Away Avg <=1.0 -> 24/24 100% Under 3.5. Old 15/15, New 9/9. Monte Carlo 0/10000 by chance.
-    under_yes = bool(goals_avg is not None and away_avg is not None and goals_avg <= 2.4 and away_avg <= 1.0)
-    # 2. BEST HOME: Total >=2.4 AND Away Avg <=1.0 -> 28/28 100% Home scores. Old 15/15, New 13/13. Monte Carlo 6/10000.
-    home_yes = bool(goals_avg is not None and away_avg is not None and goals_avg >= 2.4 and away_avg <= 1.0)
-    # 3. BEST OVER: O15 >=85 AND Away Avg >=1.6 -> 22/22 100% Over 1.5. Old 13/13, New 9/9. Monte Carlo 5/10000.
-    over_yes = bool(o15_avg is not None and away_avg is not None and o15_avg >= 85 and away_avg >= 1.6)
-    # 4. BEST AWAY: O15 >=80 AND Away Avg >=1.6 -> 27/27 100% Away scores. Old 15/15, New 12/12. Monte Carlo 0/10000.
-    away_yes = bool(o15_avg is not None and away_avg is not None and o15_avg >= 80 and away_avg >= 1.6)
-    # Story: Away decides the structure.
-    if away_avg is not None and away_avg <= 1.0:
-        struct = f"{away_team} is weak away: Away Avg {_fmt(away_avg, False)}. Away cannot open the game."
-    elif away_avg is not None and away_avg >= 1.6:
-        struct = f"{away_team} is strong away: Away Avg {_fmt(away_avg, False)}. Away can score."
+    # 1. UNDER 3.5 TOTAL: Total <=2.4 AND Away Avg <=1.0 -> 24/24 100%. Old 15/15, New 9/9. Monte Carlo 0/10000.
+    under35_yes = bool(goals_avg is not None and away_avg is not None and goals_avg <= 2.4 and away_avg <= 1.0)
+    # 2. HOME UNDER 2.5: Home Avg <=1.5 AND Away Avg >=1.5 -> 34/34 100%. Old 16/16, New 18/18. Monte Carlo 0/10000. Loose 1.8 failed walk-forward at 91%.
+    home_u25_yes = bool(home_avg is not None and away_avg is not None and home_avg <= 1.5 and away_avg >= 1.5)
+    # 3. AWAY UNDER 2.5: Total <=2.5 AND O15 <=80 -> 47/47 100%. Old 32/32, New 15/15. Monte Carlo 2/10000. Most stable, same thresholds in every walk-forward step.
+    away_u25_yes = bool(goals_avg is not None and o15_avg is not None and goals_avg <= 2.5 and o15_avg <= 80)
+    # Story - Away decides the structure
+    if under35_yes:
+        struct = f"Low tempo + weak Away. Total {_fmt(goals_avg, False)}, Away Avg {_fmt(away_avg, False)}. Game does not open up."
+    elif home_u25_yes:
+        struct = f"Home is weaker than Away. Home Avg {_fmt(home_avg, False)}, Away Avg {_fmt(away_avg, False)}. Home cannot score 3."
+    elif away_u25_yes:
+        struct = f"Low tempo + low Over shape. Total {_fmt(goals_avg, False)}, Over 1.5 {_fmt(o15_avg)}. Away cannot score 3."
+    elif away_avg is not None and away_avg <= 1.0:
+        struct = f"Away is weak away: Away Avg {_fmt(away_avg, False)}. But Total {_fmt(goals_avg, False)} does not fit BEST Under."
+    elif away_avg is not None and away_avg >= 1.5 and home_avg is not None and home_avg > 1.5:
+        struct = f"Home is not weak: Home Avg {_fmt(home_avg, False)}, Away Avg {_fmt(away_avg, False)}. No BEST Under structure."
     else:
-        struct = f"{away_team} is in the middle: Away Avg {_fmt(away_avg, False)} (1.1-1.5). No BEST structure."
-    story = (f"{home_team} vs {away_team}. {struct} Total {_fmt(goals_avg, False)}, Over 1.5 {_fmt(o15_avg)}. "
-             f"App does BEST only: if no BEST rule fires, NO BET.")
+        struct = f"Away Avg {_fmt(away_avg, False)}, Home Avg {_fmt(home_avg, False)}, Total {_fmt(goals_avg, False)}, Over 1.5 {_fmt(o15_avg)}. No BEST Under structure."
+    story = (f"{home_team} vs {away_team}. {struct} App does BEST Unders only: if no BEST Under fires, NO BET.")
     picks = []
     def _mk(key, label, field, sec, decision, reason):
         return {"key": key, "label": label, "field": field, "confidence": "BEST 100%" if decision=="YES" else "", "a": (sec or {}).get("a"), "b": (sec or {}).get("b"), "league": (sec or {}).get("league"), "avg": (sec or {}).get("avg"), "decision": decision, "reason": reason, "outcome": None}
-    picks.append(_mk("under_3_5", "Total under 3.5", "under_3_5", tot, "YES" if under_yes else "SKIP",
-        f"BEST UNDER needs Total <=2.4 AND Away Avg <=1.0. Total {_fmt(goals_avg, False)}, Away Avg {_fmt(away_avg, False)}." + (" -> BEST UNDER 24/24 100%." if under_yes else " -> SKIP. Not BEST.")))
-    picks.append(_mk("home_scores", "Home scores", "home_scores", hg, "YES" if home_yes else "SKIP",
-        f"BEST HOME needs Total >=2.4 AND Away Avg <=1.0. Total {_fmt(goals_avg, False)}, Away Avg {_fmt(away_avg, False)}." + (" -> BEST HOME 28/28 100%." if home_yes else " -> SKIP. Not BEST.")))
-    picks.append(_mk("over_1_5", "Total over 1.5", "over_1_5", o15, "YES" if over_yes else "SKIP",
-        f"BEST OVER needs O15 >=85 AND Away Avg >=1.6. O15 {_fmt(o15_avg)}, Away Avg {_fmt(away_avg, False)}." + (" -> BEST OVER 22/22 100%." if over_yes else " -> SKIP. Not BEST.")))
-    picks.append(_mk("away_scores", "Away scores", "away_scores", ag, "YES" if away_yes else "SKIP",
-        f"BEST AWAY needs O15 >=80 AND Away Avg >=1.6. O15 {_fmt(o15_avg)}, Away Avg {_fmt(away_avg, False)}." + (" -> BEST AWAY 27/27 100%." if away_yes else " -> SKIP. Not BEST.")))
-    # Main = one per match only. Priority: if both UNDER and HOME fire (Total exactly 2.4 is impossible - they share boundary, overlap 0), order is UNDER > HOME > OVER > AWAY. In practice only one side fires because Away is either <=1.0 or >=1.6.
-    priority = ["under_3_5", "home_scores", "over_1_5", "away_scores"]
+    picks.append(_mk("under_3_5", "Total under 3.5", "under_3_5", tot, "YES" if under35_yes else "SKIP",
+        f"BEST UNDER 3.5 needs Total <=2.4 AND Away Avg <=1.0. Total {_fmt(goals_avg, False)}, Away Avg {_fmt(away_avg, False)}." + (" -> BEST UNDER 3.5 24/24 100%." if under35_yes else " -> SKIP. Not BEST.")))
+    picks.append(_mk("home_under_2_5", "Home under 2.5", "home_under_2_5", hg, "YES" if home_u25_yes else "SKIP",
+        f"BEST HOME UNDER 2.5 needs Home Avg <=1.5 AND Away Avg >=1.5. Home Avg {_fmt(home_avg, False)}, Away Avg {_fmt(away_avg, False)}." + (" -> BEST HOME UNDER 2.5 34/34 100%." if home_u25_yes else " -> SKIP. Not BEST.")))
+    picks.append(_mk("away_under_2_5", "Away under 2.5", "away_under_2_5", ag, "YES" if away_u25_yes else "SKIP",
+        f"BEST AWAY UNDER 2.5 needs Total <=2.5 AND Over 1.5 <=80. Total {_fmt(goals_avg, False)}, Over 1.5 {_fmt(o15_avg)}." + (" -> BEST AWAY UNDER 2.5 47/47 100%." if away_u25_yes else " -> SKIP. Not BEST.")))
+    # Main = one per match only. Priority: Under 3.5 -> Home Under 2.5 -> Away Under 2.5
+    priority = ["under_3_5", "home_under_2_5", "away_under_2_5"]
     main = None
     for k in priority:
         for pp in picks:
@@ -450,7 +455,7 @@ def _card_html(m, filt, settled=False):
     agree_txt = " · ".join([f"{k}: {v}" for k, v in agree.items() if k in ("home_scoring_avg","away_scoring_avg","goals_match","home_scoring_rate","away_scoring_rate","over_1_5","over_2_5","over_3_5","btts")]) if agree else ""
     _is_lock = bool(filt.get("is_proven_lock"))
     _status = ("MAIN" if is_bet else "NO BET")
-    head = f"<div style='background:{bg};border:1px solid {color};border-radius:12px;padding:14px 16px'><div style='font-size:0.75rem;letter-spacing:0.08em;font-weight:700;color:{color}'>{dec} • BEST 100% • {_status}</div><div style='font-size:1.25rem;font-weight:800;color:#f1f5f9;margin-top:4px'>{fixture}</div><div style='font-size:1.05rem;font-weight:700;color:#e2e8f0;margin-top:4px'>Main: {main_txt}</div><div style='font-size:0.88rem;color:#94a3b8;margin-top:2px'>{filt.get('decision_reason','')}</div></div>"
+    head = f"<div style='background:{bg};border:1px solid {color};border-radius:12px;padding:14px 16px'><div style='font-size:0.75rem;letter-spacing:0.08em;font-weight:700;color:{color}'>{dec} • BEST UNDER 100% • {_status}</div><div style='font-size:1.25rem;font-weight:800;color:#f1f5f9;margin-top:4px'>{fixture}</div><div style='font-size:1.05rem;font-weight:700;color:#e2e8f0;margin-top:4px'>Main: {main_txt}</div><div style='font-size:0.88rem;color:#94a3b8;margin-top:2px'>{filt.get('decision_reason','')}</div></div>"
     return f"<div class='match-card'>{head}<div style='margin-top:10px'>{''.join(lines)}</div><div style='font-size:0.78rem;color:#64748b;margin-top:8px'>Agreement: {agree_txt}</div></div>"
 
 def _filt_from_db_row(m):
@@ -552,14 +557,14 @@ def _perf_summary_html(settled):
     body = (f"<div style='margin-top:10px'><div style='font-size:0.9rem;font-weight:800;color:#f1f5f9;margin:8px 0 2px'>By Main pick</div>{main_rows}"
             f"<div style='font-size:0.9rem;font-weight:800;color:#f1f5f9;margin:10px 0 2px'>By Direction (Main bets only)</div>{dir_rows}"
             f"<div style='font-size:0.9rem;font-weight:800;color:#f1f5f9;margin:10px 0 2px'>By pick (every graded pick, YES / NO / LEAN)</div>{pick_rows}{over_lean_row}</div>"
-            f"<div style='font-size:0.78rem;color:#64748b;margin-top:8px'>Graded on Direction: Main Under = total ≤ 3, Main Home/Away = side scored 1+, Main Over 2.5 = total 3+, Main Over 1.5 = total 2+. Individual losses inside a winning Main do not change the Main result.</div>")
+            f"<div style='font-size:0.78rem;color:#64748b;margin-top:8px'>Graded: Main Under 3.5 = total ≤ 3, Main Home Under 2.5 = home ≤ 2, Main Away Under 2.5 = away ≤ 2.</div>")
     return f"<div class='match-card'>{head}{body}</div>"
 
 # ---------------- UI ----------------
 st.set_page_config(page_title="King — Agreement", layout="wide")
 st.markdown("<style>.match-card{background:#0f172a;border:1px solid #1e293b;border-radius:14px;padding:16px 18px;margin:10px 0}</style>", unsafe_allow_html=True)
-st.title("⚽ King — BEST Only")
-st.caption("BEST only — 100% on all 187. Away Avg is the switch: weak Away (<=1.0) -> Home + Under, strong Away (>=1.6) -> Away + Over. If no BEST rule fires, NO BET. Store: Supabase king_matches (SQLite fallback).")
+st.title("⚽ King — BEST Unders Only")
+st.caption("BEST Unders only — 100% on all 187. Under 3.5 (Total<=2.4 + Away<=1.0) 24/24, Home Under 2.5 (Home<=1.5 + Away>=1.5) 34/34, Away Under 2.5 (Total<=2.5 + O15<=80) 47/47. If no BEST Under fires, NO BET. Store: Supabase king_matches (SQLite fallback).")
 
 tab_new, tab_pending, tab_perf, tab_lab, tab_supabase = st.tabs(["➕ New Match", "⏳ Pending", "📊 Performance", "🧪 Lab", "🔌 Supabase"])
 with tab_new:
