@@ -172,17 +172,44 @@ def _sqlite_load(pending_only=False, settled_only=False):
         m["picks"] = [dict(r) for r in cur.execute("SELECT * FROM picks WHERE match_id=? ORDER BY id", (m["id"],)).fetchall()]
     conn.close(); return rows
 
-def _find_existing(home, away, raw_paste):
+def _norm_team(name):
+    """Fixture identity: lowercase, collapse whitespace. 'Tottenham ' == 'tottenham'."""
+    return " ".join(str(name or "").strip().lower().split())
+
+def _find_existing(home, away, raw_paste=None):
+    """Dedup on the FIXTURE, never on the input text.
+
+    Same home + away (normalized) = same match, whether it came from PDF or paste,
+    whether the paste text differs by one character, and whether it is pending or
+    settled. raw_paste is accepted for backwards compatibility and ignored.
+    Returns the existing id, or None.
+    """
+    th, ta = _norm_team(home), _norm_team(away)
+    if not th or not ta: return None
     ok, url, key = _sb_available()
     if ok:
-        from urllib.parse import quote as _q
-        q = f"/rest/v1/king_matches?select=id&home_team=eq.{_q(str(home or ''))}&away_team=eq.{_q(str(away or ''))}&raw_paste=eq.{_q(raw_paste)}&is_deleted=eq.0&order=id.desc&limit=1"
-        good, _, rows = _sb_request("GET", q, key, url)
-        if good and rows: return rows[0]["id"]
+        good, _, rows = _sb_request("GET", "/rest/v1/king_matches?select=id,home_team,away_team&is_deleted=eq.0&order=id.desc&limit=1000", key, url)
+        if good and rows:
+            for r in rows:
+                if _norm_team(r.get("home_team")) == th and _norm_team(r.get("away_team")) == ta:
+                    return r["id"]
         return None
     conn = get_db(); cur = conn.cursor()
-    row = cur.execute("SELECT id FROM matches WHERE is_deleted=0 AND home_team=? AND away_team=? AND raw_paste=? ORDER BY id DESC LIMIT 1", (home, away, raw_paste)).fetchone()
-    conn.close(); return row[0] if row else None
+    rows = cur.execute("SELECT id, home_team, away_team FROM matches WHERE is_deleted=0 ORDER BY id DESC").fetchall()
+    conn.close()
+    for r in rows:
+        if _norm_team(r[1]) == th and _norm_team(r[2]) == ta:
+            return r[0]
+    return None
+
+def _delete_match(mid):
+    """Soft-delete one row (Supabase or SQLite). Used by the duplicate cleanup."""
+    ok, url, key = _sb_available()
+    if ok:
+        good, _, _ = _sb_request("PATCH", f"/rest/v1/king_matches?id=eq.{mid}", key, url, {"is_deleted": 1})
+        if good: return True
+    conn = get_db(); cur = conn.cursor()
+    cur.execute("UPDATE matches SET is_deleted=1 WHERE id=?", (mid,)); conn.commit(); conn.close(); return True
 
 # Alias kept for UI calls
 _find_existing_match = _find_existing
@@ -197,13 +224,12 @@ def _picks_to_json(filt):
     return out
 
 def save_match(facts, filt, raw_paste):
+    # Dedup FIRST, before either storage path: same fixture = same match, never a second row.
+    ex = _find_existing(facts.get("home_team"), facts.get("away_team"))
+    if ex: return ex
     ok, url, key = _sb_available()
     if not ok: return _sqlite_save_match(facts, filt, raw_paste)
     home, away = facts.get("home_team"), facts.get("away_team")
-    from urllib.parse import quote as _q
-    q = f"/rest/v1/king_matches?select=id&home_team=eq.{_q(str(home or ''))}&away_team=eq.{_q(str(away or ''))}&raw_paste=eq.{_q(raw_paste)}&is_deleted=eq.0&order=id.desc&limit=1"
-    good, _, rows = _sb_request("GET", q, key, url)
-    if good and rows: return rows[0]["id"]
     body = {"home_team": home, "away_team": away, "raw_paste": raw_paste,
             "decision": filt["decision"], "decision_reason": filt.get("decision_reason",""),
             "main_pick_key": (filt["main_pick"]["key"] if filt.get("main_pick") else None),
@@ -1006,7 +1032,7 @@ with tab_new:
             existing = _find_existing_match(facts.get("home_team"), facts.get("away_team"), raw_in.strip())
             if existing:
                 st.session_state["last_eval"]["auto_saved_id"] = existing
-                st.session_state["last_eval"]["auto_save_msg"] = f"Stored — already in Pending (id {existing})."
+                st.session_state["last_eval"]["auto_save_msg"] = f"Stored — already saved (id {existing}). Run it again anytime, no duplicate created."
             else:
                 mid = save_match(facts, filt, raw_in.strip())
                 st.session_state["last_eval"]["auto_saved_id"] = mid
@@ -1023,7 +1049,7 @@ with tab_new:
             if ev.get("stored_msg"): st.success(ev["stored_msg"])
             if st.button("Save anyway to Pending", key="save_new"):
                 existing = _find_existing_match(facts.get("home_team"), facts.get("away_team"), ev["raw"])
-                if existing: st.session_state["last_eval"]["stored_msg"] = f"Stored — already in Pending (id {existing})."
+                if existing: st.session_state["last_eval"]["stored_msg"] = f"Stored — already saved (id {existing}). Run it again anytime, no duplicate created."
                 else:
                     mid = save_match(facts, filt, ev["raw"])
                     st.session_state["last_eval"]["stored_msg"] = f"Stored — saved to Pending (id {mid}) in Supabase king_matches."
@@ -1031,6 +1057,16 @@ with tab_new:
 with tab_pending:
     st.markdown("### Pending matches (from Supabase king_matches — home_score empty)")
     pending = load_matches(pending_only=True)
+    if pending:
+        if st.button("Remove duplicate rows — keep newest per fixture", key="dedup_pending"):
+            _seen = {}; _dups = []
+            for _m in pending:  # load_matches is id desc, so first seen per fixture is newest
+                _k = (_norm_team(_m.get("home_team")), _norm_team(_m.get("away_team")))
+                if _k in _seen: _dups.append(_m["id"])
+                else: _seen[_k] = _m["id"]
+            for _did in _dups: _delete_match(_did)
+            st.success(f"Removed {len(_dups)} duplicate row(s), kept the newest per fixture.") if _dups else st.info("No duplicates found.")
+            st.rerun()
     if not pending: st.info("No pending matches.")
     for m in pending:
         filt = _filt_from_db_row(m)
