@@ -93,51 +93,94 @@ def _supabase_test(url, key):
         return (False, "CONNECTION FAILED", str(e))
 
 # ---------------- SQLite fallback ----------------
+# One table only, everywhere: king_matches. Supabase has king_matches; the local
+# SQLite fallback mirrors it as a single table of the same shape (picks/sections
+# stored as JSON text, since SQLite has no jsonb). There are no matches / picks /
+# raw_sections tables anywhere.
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS matches (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, home_team TEXT, away_team TEXT, created_at TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS king_matches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL,
+    home_team TEXT, away_team TEXT, league TEXT, kickoff_date TEXT, kickoff_time TEXT,
+    branch TEXT, a_state TEXT, b_state TEXT, joint_state TEXT, lie_2 INTEGER,
+    predicted_shape TEXT, shape_verdict TEXT,
     raw_paste TEXT, decision TEXT, decision_reason TEXT,
-    main_pick_key TEXT, main_pick_label TEXT, main_pick_decision TEXT,
+    main_pick_key TEXT, main_pick_label TEXT, main_pick_decision TEXT, main_pick_pct REAL,
+    picks TEXT, sections TEXT,
     home_score INTEGER, away_score INTEGER, settled_at TEXT, is_deleted INTEGER DEFAULT 0);
-CREATE TABLE IF NOT EXISTS picks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, match_id INTEGER NOT NULL REFERENCES matches(id),
-    category_key TEXT NOT NULL, label TEXT NOT NULL, field TEXT NOT NULL,
-    a_pct REAL, b_pct REAL, league_pct REAL, avg_pct REAL, decision TEXT NOT NULL,
-    is_main INTEGER DEFAULT 0, is_implied INTEGER DEFAULT 0, implied_note TEXT, outcome INTEGER);
-CREATE TABLE IF NOT EXISTS raw_sections (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, match_id INTEGER NOT NULL REFERENCES matches(id),
-    section_key TEXT NOT NULL, a_val REAL, b_val REAL, avg_val REAL, league_val REAL);
-CREATE INDEX IF NOT EXISTS idx_picks_match ON picks(match_id);
 """
+
+def _migrate_sqlite_one_table(conn):
+    """Old local DBs had three tables: matches / picks / raw_sections.
+    Fold them into the single king_matches table, then drop the old three.
+    Runs on every get_db(), so an old file is fixed once, automatically."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "matches" not in tables:
+        # Already one-table: add any column a newer version added.
+        try: _have = {r[1] for r in conn.execute("PRAGMA table_info(king_matches)")}
+        except Exception: return
+        _want = {"league": "TEXT", "kickoff_date": "TEXT", "kickoff_time": "TEXT", "branch": "TEXT",
+                 "a_state": "TEXT", "b_state": "TEXT", "joint_state": "TEXT", "lie_2": "INTEGER",
+                 "predicted_shape": "TEXT", "shape_verdict": "TEXT", "main_pick_pct": "REAL",
+                 "picks": "TEXT", "sections": "TEXT"}
+        for _c, _t in _want.items():
+            if _c not in _have:
+                try: conn.execute(f"ALTER TABLE king_matches ADD COLUMN {_c} {_t}")
+                except Exception: pass
+        return
+    conn.executescript(SCHEMA)
+    if conn.execute("SELECT COUNT(*) FROM king_matches").fetchone()[0] == 0:
+        for m in conn.execute("SELECT * FROM matches").fetchall():
+            md = dict(m)
+            try: _picks = [dict(p) for p in conn.execute("SELECT * FROM picks WHERE match_id=? ORDER BY id", (md["id"],)).fetchall()]
+            except Exception: _picks = []
+            _secs = {}
+            if "raw_sections" in tables:
+                for s in conn.execute("SELECT * FROM raw_sections WHERE match_id=?", (md["id"],)).fetchall():
+                    sd = dict(s)
+                    _secs[sd["section_key"]] = {"a": sd.get("a_val"), "b": sd.get("b_val"), "avg": sd.get("avg_val"), "league": sd.get("league_val")}
+            conn.execute("INSERT INTO king_matches (id,created_at,home_team,away_team,league,kickoff_date,kickoff_time,branch,a_state,b_state,joint_state,lie_2,predicted_shape,shape_verdict,raw_paste,decision,decision_reason,main_pick_key,main_pick_label,main_pick_decision,main_pick_pct,picks,sections,home_score,away_score,settled_at,is_deleted) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (md["id"], md.get("created_at"), md.get("home_team"), md.get("away_team"), md.get("league"),
+                 md.get("kickoff_date"), md.get("kickoff_time"), md.get("branch"), md.get("a_state"), md.get("b_state"),
+                 md.get("joint_state"), md.get("lie_2"), md.get("predicted_shape"), md.get("shape_verdict"),
+                 md.get("raw_paste"), md.get("decision"), md.get("decision_reason"), md.get("main_pick_key"),
+                 md.get("main_pick_label"), md.get("main_pick_decision"), md.get("main_pick_pct"),
+                 json.dumps(_picks), json.dumps(_secs), md.get("home_score"), md.get("away_score"),
+                 md.get("settled_at"), md.get("is_deleted", 0)))
+    for _t in ("matches", "picks", "raw_sections"):
+        conn.execute(f"DROP TABLE IF EXISTS {_t}")
+    conn.execute("DROP INDEX IF EXISTS idx_picks_match")
+
 def get_db():
     conn = sqlite3.connect(str(DB_PATH)); conn.row_factory = sqlite3.Row
-    conn.executescript(SCHEMA); conn.commit(); return conn
+    conn.executescript(SCHEMA); _migrate_sqlite_one_table(conn); conn.commit(); return conn
 
 def _sqlite_save_match(facts, filt, raw_paste):
     conn = get_db(); cur = conn.cursor()
-    cur.execute("INSERT INTO matches (home_team,away_team,created_at,raw_paste,decision,decision_reason,main_pick_key,main_pick_label,main_pick_decision) VALUES (?,?,?,?,?,?,?,?,?)",
-        (facts.get("home_team"), facts.get("away_team"), datetime.now(timezone.utc).isoformat(), raw_paste,
-         filt["decision"], filt.get("decision_reason",""),
+    cur.execute("INSERT INTO king_matches (home_team,away_team,created_at,league,kickoff_date,kickoff_time,branch,a_state,b_state,joint_state,lie_2,predicted_shape,raw_paste,decision,decision_reason,main_pick_key,main_pick_label,main_pick_decision,main_pick_pct,picks,sections) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (facts.get("home_team"), facts.get("away_team"), datetime.now(timezone.utc).isoformat(),
+         facts.get("league"), facts.get("kickoff_date"), facts.get("kickoff_time"),
+         filt.get("branch"), filt.get("a_state"), filt.get("b_state"), filt.get("joint_state"),
+         (1 if filt.get("lie_2") else 0), filt.get("predicted_shape"),
+         raw_paste, filt["decision"], filt.get("decision_reason",""),
          (filt["main_pick"]["key"] if filt.get("main_pick") else None),
          (filt["main_pick"]["label"] if filt.get("main_pick") else None),
-         (filt["main_pick"]["decision"] if filt.get("main_pick") else None)))
+         (filt["main_pick"]["decision"] if filt.get("main_pick") else None),
+         filt.get("main_pick_pct"), json.dumps(_picks_to_json(filt)), json.dumps(facts.get("sections") or {})))
     mid = cur.lastrowid
-    for p in filt["picks"]:
-        cur.execute("INSERT INTO picks (match_id,category_key,label,field,a_pct,b_pct,league_pct,avg_pct,decision,is_main,is_implied,implied_note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (mid, p["key"], p["label"], p["field"], p.get("a"), p.get("b"), p.get("league"), p.get("avg"), p["decision"],
-             1 if (filt.get("main_pick") and p["key"]==filt["main_pick"]["key"]) else 0, 0, None))
-    for key, sec in facts["sections"].items():
-        cur.execute("INSERT INTO raw_sections (match_id,section_key,a_val,b_val,avg_val,league_val) VALUES (?,?,?,?,?,?)",
-                    (mid, key, sec.get("a"), sec.get("b"), sec.get("avg"), sec.get("league")))
     conn.commit(); conn.close(); return mid
 
 def _sqlite_settle(match_id, home_score, away_score):
     conn = get_db(); cur = conn.cursor()
-    cur.execute("SELECT * FROM picks WHERE match_id=? AND is_implied=0", (match_id,))
-    for r in cur.fetchall():
-        if r["decision"] == "SKIP": outcome = None
+    row = cur.execute("SELECT picks FROM king_matches WHERE id=?", (match_id,)).fetchone()
+    picks = []
+    if row and row["picks"]:
+        try: picks = json.loads(row["picks"])
+        except Exception: picks = []
+    for r in picks:
+        if r.get("is_implied"): continue
+        if r.get("decision") == "SKIP": r["outcome"] = None
         else:
-            f = r["field"]
+            f = r.get("field")
             if f == "home_scores": actual = home_score > 0
             elif f == "away_scores": actual = away_score > 0
             elif f == "over_1_5": actual = (home_score+away_score) > 1.5
@@ -154,51 +197,84 @@ def _sqlite_settle(match_id, home_score, away_score):
             elif f == "x2": actual = (away_score >= home_score)
             else: actual = None
             # LEAN counts as a YES call for outcome, NO/LEAN NO/SKIP do not get a win/loss
-            _call = (r["decision"] in ("YES", "LEAN YES", "LEAN"))
-            outcome = (1 if (actual == _call) else 0) if actual is not None and r["decision"] in ("YES", "NO", "LEAN YES", "LEAN NO", "LEAN") else None
-        cur.execute("UPDATE picks SET outcome=? WHERE id=?", (outcome, r["id"]))
-    cur.execute("UPDATE matches SET home_score=?, away_score=?, settled_at=? WHERE id=?",
-                (home_score, away_score, datetime.now(timezone.utc).isoformat(), match_id))
+            _call = (r.get("decision") in ("YES", "LEAN YES", "LEAN"))
+            r["outcome"] = (1 if (actual == _call) else 0) if actual is not None and r.get("decision") in ("YES", "NO", "LEAN YES", "LEAN NO", "LEAN") else None
+    cur.execute("UPDATE king_matches SET home_score=?, away_score=?, settled_at=?, picks=? WHERE id=?",
+                (home_score, away_score, datetime.now(timezone.utc).isoformat(), json.dumps(picks), match_id))
     conn.commit(); conn.close()
 
 def _sqlite_load(pending_only=False, settled_only=False):
     conn = get_db(); cur = conn.cursor()
-    q = "SELECT * FROM matches WHERE is_deleted=0"
+    q = "SELECT * FROM king_matches WHERE is_deleted=0"
     if pending_only: q += " AND home_score IS NULL"
     if settled_only: q += " AND home_score IS NOT NULL"
     q += " ORDER BY id DESC"
     rows = [dict(r) for r in cur.execute(q).fetchall()]
     for m in rows:
-        m["picks"] = [dict(r) for r in cur.execute("SELECT * FROM picks WHERE match_id=? ORDER BY id", (m["id"],)).fetchall()]
+        try: m["picks"] = json.loads(m.get("picks") or "[]")
+        except Exception: m["picks"] = []
+        try: m["sections"] = json.loads(m.get("sections") or "{}")
+        except Exception: m["sections"] = {}
     conn.close(); return rows
 
-def _norm_team(name):
-    """Fixture identity: lowercase, collapse whitespace. 'Tottenham ' == 'tottenham'."""
-    return " ".join(str(name or "").strip().lower().split())
+def load_matches(pending_only=False, settled_only=False):
+    ok, url, key = _sb_available()
+    if not ok: return _sqlite_load(pending_only, settled_only)
+    q = "/rest/v1/king_matches?select=*&is_deleted=eq.0&order=id.desc"
+    if pending_only: q += "&home_score=is.null"
+    if settled_only: q += "&home_score=not.is.null"
+    good, _, rows = _sb_request("GET", q, key, url)
+    if not good: return _sqlite_load(pending_only, settled_only)
+    out = []
+    for row in rows:
+        m = dict(row); m["picks"] = row.get("picks") or []
+        # normalise pick keys
+        norm = []
+        for r in m["picks"]:
+            norm.append({"category_key": r.get("category_key"), "label": r.get("label"), "field": r.get("field"),
+                         "a_pct": r.get("a_pct"), "b_pct": r.get("b_pct"), "league_pct": r.get("league_pct"), "avg_pct": r.get("avg_pct"),
+                         "decision": r.get("decision"), "pct": r.get("pct"), "confidence": r.get("confidence", ""),
+                         "is_main": r.get("is_main",0), "is_implied": r.get("is_implied",0),
+                         "implied_note": r.get("implied_note"), "outcome": r.get("outcome")})
+        m["picks"] = norm; out.append(m)
+    return out
 
-def _find_existing(home, away, raw_paste=None):
-    """Dedup on the FIXTURE, never on the input text.
 
-    Same home + away (normalized) = same match, whether it came from PDF or paste,
-    whether the paste text differs by one character, and whether it is pending or
-    settled. raw_paste is accepted for backwards compatibility and ignored.
+def _norm_team(t):
+    """Normalize a team name for dedup comparison: case, spacing and punctuation
+    must never create a second row for the same fixture."""
+    if not t: return ""
+    t = str(t).strip().lower()
+    t = re.sub(r"[^a-z0-9 ]", "", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+def _find_existing(home, away, raw_paste=None, kickoff_date=None):
+    """Dedup on the FIXTURE + KICKOFF, never on the input text.
+
+    Same home + away (normalized) + same kickoff_date = same match, whether it came
+    from PDF or paste, pending or settled. No kickoff given (paste without a date)
+    = fixture only. raw_paste is accepted for backwards compatibility and ignored.
     Returns the existing id, or None.
     """
     th, ta = _norm_team(home), _norm_team(away)
     if not th or not ta: return None
+    def _match(r_home, r_away, r_kick):
+        if _norm_team(r_home) != th or _norm_team(r_away) != ta: return False
+        if kickoff_date: return (r_kick or None) == kickoff_date
+        return True
     ok, url, key = _sb_available()
     if ok:
-        good, _, rows = _sb_request("GET", "/rest/v1/king_matches?select=id,home_team,away_team&is_deleted=eq.0&order=id.desc&limit=1000", key, url)
+        good, _, rows = _sb_request("GET", "/rest/v1/king_matches?select=id,home_team,away_team,kickoff_date&is_deleted=eq.0&order=id.desc&limit=1000", key, url)
         if good and rows:
             for r in rows:
-                if _norm_team(r.get("home_team")) == th and _norm_team(r.get("away_team")) == ta:
+                if _match(r.get("home_team"), r.get("away_team"), r.get("kickoff_date")):
                     return r["id"]
         return None
     conn = get_db(); cur = conn.cursor()
-    rows = cur.execute("SELECT id, home_team, away_team FROM matches WHERE is_deleted=0 ORDER BY id DESC").fetchall()
+    rows = cur.execute("SELECT id, home_team, away_team, kickoff_date FROM king_matches WHERE is_deleted=0 ORDER BY id DESC").fetchall()
     conn.close()
     for r in rows:
-        if _norm_team(r[1]) == th and _norm_team(r[2]) == ta:
+        if _match(r[1], r[2], r[3]):
             return r[0]
     return None
 
@@ -209,7 +285,7 @@ def _delete_match(mid):
         good, _, _ = _sb_request("PATCH", f"/rest/v1/king_matches?id=eq.{mid}", key, url, {"is_deleted": 1})
         if good: return True
     conn = get_db(); cur = conn.cursor()
-    cur.execute("UPDATE matches SET is_deleted=1 WHERE id=?", (mid,)); conn.commit(); conn.close(); return True
+    cur.execute("UPDATE king_matches SET is_deleted=1 WHERE id=?", (mid,)); conn.commit(); conn.close(); return True
 
 # Alias kept for UI calls
 _find_existing_match = _find_existing
@@ -219,18 +295,23 @@ def _picks_to_json(filt):
     for pr in filt["picks"]:
         out.append({"category_key": pr["key"], "label": pr["label"], "field": pr["field"],
                     "a_pct": pr.get("a"), "b_pct": pr.get("b"), "league_pct": pr.get("league"), "avg_pct": pr.get("avg"),
-                    "decision": pr["decision"], "confidence": pr.get("confidence", ""), "is_main": 1 if (filt.get("main_pick") and pr["key"]==filt["main_pick"]["key"]) else 0,
+                    "decision": pr["decision"], "confidence": pr.get("confidence", ""), "pct": pr.get("pct"),
+                    "is_main": 1 if (filt.get("main_pick") and pr["key"]==filt["main_pick"]["key"]) else 0,
                     "is_implied": 0, "implied_note": None, "outcome": None})
     return out
 
 def save_match(facts, filt, raw_paste):
-    # Dedup FIRST, before either storage path: same fixture = same match, never a second row.
-    ex = _find_existing(facts.get("home_team"), facts.get("away_team"))
+    # Dedup FIRST, before either storage path: same fixture + kickoff = same match, never a second row.
+    ex = _find_existing(facts.get("home_team"), facts.get("away_team"), kickoff_date=facts.get("kickoff_date"))
     if ex: return ex
     ok, url, key = _sb_available()
     if not ok: return _sqlite_save_match(facts, filt, raw_paste)
     home, away = facts.get("home_team"), facts.get("away_team")
     body = {"home_team": home, "away_team": away, "raw_paste": raw_paste,
+            "league": facts.get("league"), "kickoff_date": facts.get("kickoff_date"), "kickoff_time": facts.get("kickoff_time"),
+            "branch": filt.get("branch"), "a_state": filt.get("a_state"), "b_state": filt.get("b_state"),
+            "joint_state": filt.get("joint_state"), "lie_2": filt.get("lie_2"), "predicted_shape": filt.get("predicted_shape"),
+            "main_pick_pct": filt.get("main_pick_pct"),
             "decision": filt["decision"], "decision_reason": filt.get("decision_reason",""),
             "main_pick_key": (filt["main_pick"]["key"] if filt.get("main_pick") else None),
             "main_pick_label": (filt["main_pick"]["label"] if filt.get("main_pick") else None),
@@ -270,27 +351,6 @@ def settle_match_db(mid, hs, aws):
             _call = (r.get("decision") in ("YES", "LEAN YES", "LEAN"))
             r["outcome"] = (1 if (actual == _call) else 0) if actual is not None and r.get("decision") in ("YES", "NO", "LEAN YES", "LEAN NO", "LEAN") else None
     _sb_request("PATCH", f"/rest/v1/king_matches?id=eq.{mid}", key, url, {"home_score": hs, "away_score": aws, "settled_at": datetime.now(timezone.utc).isoformat(), "picks": picks})
-
-def load_matches(pending_only=False, settled_only=False):
-    ok, url, key = _sb_available()
-    if not ok: return _sqlite_load(pending_only, settled_only)
-    q = "/rest/v1/king_matches?select=*&is_deleted=eq.0&order=id.desc"
-    if pending_only: q += "&home_score=is.null"
-    if settled_only: q += "&home_score=not.is.null"
-    good, _, rows = _sb_request("GET", q, key, url)
-    if not good: return _sqlite_load(pending_only, settled_only)
-    out = []
-    for row in rows:
-        m = dict(row); m["picks"] = row.get("picks") or []
-        # normalise pick keys
-        norm = []
-        for r in m["picks"]:
-            norm.append({"category_key": r.get("category_key"), "label": r.get("label"), "field": r.get("field"),
-                         "a_pct": r.get("a_pct"), "b_pct": r.get("b_pct"), "league_pct": r.get("league_pct"), "avg_pct": r.get("avg_pct"),
-                         "decision": r.get("decision"), "is_main": r.get("is_main",0), "is_implied": r.get("is_implied",0),
-                         "implied_note": r.get("implied_note"), "outcome": r.get("outcome")})
-        m["picks"] = norm; out.append(m)
-    return out
 
 # ---------------- Parse ----------------
 LAST_PDF_ERROR = ""
@@ -385,6 +445,25 @@ def parse_filter_data(raw: str) -> dict:
     Heading lookalikes are rejected: half markets, combo markets (1X2 &, Double Chance &,
     Over/Under & GG/NG), "GG/NG 2+", "1st/2nd Half GG/NG" are not the standalone headings.
     """
+    # League + kickoff live in the PDF header, e.g.
+    # "Football / England Premier League / Tottenham vs Fulham" + "Thursday 03/12 21:00".
+    # Extracted from the RAW text before noise stripping. Kickoff is DD/MM, no year:
+    # year = current year, unless that date is already past, then next year.
+    league = None; kickoff_date = None; kickoff_time = None
+    _m = re.search(r"Football\s*/\s*([^/\n]+?)\s*/\s*[^\n]+?\s+vs\s+[^\n]+", raw[:2000])
+    if _m: league = _m.group(1).strip() or None
+    _k = re.search(r"(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+(\d{1,2})/(\d{1,2})\s+(\d{1,2}):(\d{2})", raw)
+    if _k:
+        try:
+            from datetime import date as _date, timedelta as _td
+            _today = _date.today()
+            _dd, _mm = int(_k.group(2)), int(_k.group(3))
+            _cand = _date(_today.year, _mm, _dd)
+            if _cand < _today - _td(days=1): _cand = _date(_today.year + 1, _mm, _dd)
+            kickoff_date = _cand.isoformat()
+            kickoff_time = f"{int(_k.group(4)):02d}:{_k.group(5)}"
+        except Exception:
+            pass
     text = re.sub(r"\s+", " ", _strip_pdf_noise(raw or ""))
     warnings = []
 
@@ -608,7 +687,8 @@ def parse_filter_data(raw: str) -> dict:
     if home_lead2_yes is None: warnings.append("home_lead2")
     if away_lead2_yes is None: warnings.append("away_lead2")
     if not total_ou.get("1.5"): warnings.append("total_over15")
-    return {"sections": sections, "home_team": home_team, "away_team": away_team, "warnings": warnings}
+    return {"sections": sections, "home_team": home_team, "away_team": away_team, "warnings": warnings,
+            "league": league, "kickoff_date": kickoff_date, "kickoff_time": kickoff_time}
 
 # ---------------- Final Logic ----------------
 def _fmt(v, is_pct=True):
@@ -782,27 +862,27 @@ def compute_agreement(facts: dict) -> dict:
         shape = f"Both score, total 2-3. Shape: {stronger_name} 2+ and {weaker_name} scores."
         if stronger == "home":
             picks.append({"key": "home_over_1_5", "label": f"{home_team} to score 2+", "field": "home_over_1_5",
-                          "confidence": f"Stronger 2+ {_fmt(stronger_2p)} — strong", "a": None, "b": None, "league": None, "avg": None,
+                          "confidence": f"Stronger 2+ {_fmt(stronger_2p)} — strong", "pct": stronger_2p, "a": None, "b": None, "league": None, "avg": None,
                           "decision": "YES", "reason": f"Stronger side on 2+: {home_team} Over 1.5 norm {stronger_2p}% vs {away_team} {b2}%.", "outcome": None, "tier": "PICK 1"})
             picks.append({"key": "btts", "label": "Both Teams To Score / GG Yes", "field": "btts",
-                          "confidence": f"GG Yes {_fmt(gg_yes)} — strong", "a": None, "b": None, "league": None, "avg": None,
+                          "confidence": f"GG Yes {_fmt(gg_yes)} — strong", "pct": gg_yes, "a": None, "b": None, "league": None, "avg": None,
                           "decision": "YES", "reason": f"Joint STRONG: Both {_fmt(both)}, GG Yes {_fmt(gg_yes)}, split survives.", "outcome": None, "tier": "PICK 2"})
             picks.append({"key": "1x", "label": f"{home_team} to win", "field": "1x",
-                          "confidence": "Stronger side", "a": None, "b": None, "league": None, "avg": None,
+                          "confidence": "Stronger side", "pct": None, "a": None, "b": None, "league": None, "avg": None,
                           "decision": "YES", "reason": f"Stronger side on 2+/3+ is {home_team}, so {home_team} to win.", "outcome": None, "tier": "PICK 3"})
         else:
             picks.append({"key": "away_over_1_5", "label": f"{away_team} to score 2+", "field": "away_over_1_5",
-                          "confidence": f"Stronger 2+ {_fmt(stronger_2p)} — strong", "a": None, "b": None, "league": None, "avg": None,
+                          "confidence": f"Stronger 2+ {_fmt(stronger_2p)} — strong", "pct": stronger_2p, "a": None, "b": None, "league": None, "avg": None,
                           "decision": "YES", "reason": f"Stronger side on 2+: {away_team} Over 1.5 norm {stronger_2p}% vs {home_team} {a2}%.", "outcome": None, "tier": "PICK 1"})
             picks.append({"key": "btts", "label": "Both Teams To Score / GG Yes", "field": "btts",
-                          "confidence": f"GG Yes {_fmt(gg_yes)} — strong", "a": None, "b": None, "league": None, "avg": None,
+                          "confidence": f"GG Yes {_fmt(gg_yes)} — strong", "pct": gg_yes, "a": None, "b": None, "league": None, "avg": None,
                           "decision": "YES", "reason": f"Joint STRONG: Both {_fmt(both)}, GG Yes {_fmt(gg_yes)}, split survives.", "outcome": None, "tier": "PICK 2"})
             picks.append({"key": "x2", "label": f"{away_team} to win", "field": "x2",
-                          "confidence": "Stronger side", "a": None, "b": None, "league": None, "avg": None,
+                          "confidence": "Stronger side", "pct": None, "a": None, "b": None, "league": None, "avg": None,
                           "decision": "YES", "reason": f"Stronger side on 2+/3+ is {away_team}, so {away_team} to win.", "outcome": None, "tier": "PICK 3"})
         if tot_o25[0] is not None and tot_o25[0] > 50:
             picks.append({"key": "over_2_5", "label": "Total Over 2.5", "field": "over_2_5",
-                          "confidence": f"Over 2.5 norm {_fmt(tot_o25[0])}", "a": None, "b": None, "league": None, "avg": None,
+                          "confidence": f"Over 2.5 norm {_fmt(tot_o25[0])}", "pct": tot_o25[0], "a": None, "b": None, "league": None, "avg": None,
                           "decision": "YES", "reason": f"Joint supports it: Total Over 2.5 norm {_fmt(tot_o25[0])}.", "outcome": None, "tier": "PICK 4"})
         main = picks[0]
     elif ((a_state == "STRONG" and b_state in ("CAPPED", "WEAK")) or (b_state == "STRONG" and a_state in ("CAPPED", "WEAK"))) and joint_state == "MIXED":
@@ -813,27 +893,27 @@ def compute_agreement(facts: dict) -> dict:
             shape = f"{stronger_name} 2-0 / 2-1. Second shape: {stronger_name} 1-0."
             if strong_side == "home":
                 picks.append({"key": "home_over_1_5", "label": f"{home_team} Over 1.5 (to score 2+) — LEAN", "field": "home_over_1_5",
-                              "confidence": f"{_fmt(stronger_2p)} — a coin flip that leans yes", "a": None, "b": None, "league": None, "avg": None,
+                              "confidence": f"{_fmt(stronger_2p)} — a coin flip that leans yes", "pct": stronger_2p, "a": None, "b": None, "league": None, "avg": None,
                               "decision": "YES", "reason": f"LEAN, not a lock: {home_team} Over 1.5 norm {stronger_2p}% (51-56% band). B capped/weak, Joint mixed.", "outcome": None, "tier": "PICK 1 — LEAN"})
                 picks.append({"key": "1x", "label": f"{home_team} to win — LEAN", "field": "1x",
-                              "confidence": "Stronger side", "a": None, "b": None, "league": None, "avg": None,
+                              "confidence": "Stronger side", "pct": None, "a": None, "b": None, "league": None, "avg": None,
                               "decision": "YES", "reason": f"Stronger side on 2+/3+ is {home_team}, so {home_team} to win. LEAN.", "outcome": None, "tier": "PICK 2 — LEAN"})
             else:
                 picks.append({"key": "away_over_1_5", "label": f"{away_team} Over 1.5 (to score 2+) — LEAN", "field": "away_over_1_5",
-                              "confidence": f"{_fmt(stronger_2p)} — a coin flip that leans yes", "a": None, "b": None, "league": None, "avg": None,
+                              "confidence": f"{_fmt(stronger_2p)} — a coin flip that leans yes", "pct": stronger_2p, "a": None, "b": None, "league": None, "avg": None,
                               "decision": "YES", "reason": f"LEAN, not a lock: {away_team} Over 1.5 norm {stronger_2p}% (51-56% band). A capped/weak, Joint mixed.", "outcome": None, "tier": "PICK 1 — LEAN"})
                 picks.append({"key": "x2", "label": f"{away_team} to win — LEAN", "field": "x2",
-                              "confidence": "Stronger side", "a": None, "b": None, "league": None, "avg": None,
+                              "confidence": "Stronger side", "pct": None, "a": None, "b": None, "league": None, "avg": None,
                               "decision": "YES", "reason": f"Stronger side on 2+/3+ is {away_team}, so {away_team} to win. LEAN.", "outcome": None, "tier": "PICK 2 — LEAN"})
             if tot_o25[0] is not None and tot_o25[0] >= 51:
                 picks.append({"key": "over_2_5", "label": "Total Over 2.5 — LEAN only", "field": "over_2_5",
-                              "confidence": f"Over 2.5 norm {_fmt(tot_o25[0])} — a coin flip that leans yes", "a": None, "b": None, "league": None, "avg": None,
+                              "confidence": f"Over 2.5 norm {_fmt(tot_o25[0])} — a coin flip that leans yes", "pct": tot_o25[0], "a": None, "b": None, "league": None, "avg": None,
                               "decision": "LEAN", "reason": f"Total as a lean, not a lock: Over 2.5 norm {_fmt(tot_o25[0])}.", "outcome": None, "tier": "PICK 3 — LEAN"})
             main = picks[0]
         else:
             branch = "NO BET"
             picks.append({"key": "no_pick", "label": "No pick — strongest pick under 51%", "field": "no_pick",
-                          "confidence": "", "a": None, "b": None, "league": None, "avg": None,
+                          "confidence": "", "pct": None, "a": None, "b": None, "league": None, "avg": None,
                           "decision": "SKIP", "reason": f"Branch 2 shape, but strongest pick is {stronger_name} to score 2+ at {_fmt(stronger_2p)} — under 51%. No pick.", "outcome": None, "tier": ""})
             main = None
     else:
@@ -848,7 +928,7 @@ def compute_agreement(facts: dict) -> dict:
                   f"Strongest pick: {stronger_name} to score 2+ at {_fmt(stronger_2p)} — "
                   f"{'under 51%, so no pick' if stronger_2p < 51 else 'but no branch fires, so no pick'}.{_others_txt}")
         picks.append({"key": "no_pick", "label": "No pick — no branch fires", "field": "no_pick",
-                      "confidence": "", "a": None, "b": None, "league": None, "avg": None,
+                      "confidence": "", "pct": None, "a": None, "b": None, "league": None, "avg": None,
                       "decision": "SKIP", "reason": reason, "outcome": None, "tier": ""})
         main = None
     # ---- STEP 6: LOG — shape, not just win/loss ----
@@ -864,6 +944,8 @@ def compute_agreement(facts: dict) -> dict:
         story = f"{home_team} vs {away_team}. {branch}. {a_line} | {b_line} | {j_line} | {lie_note} | {log_line}"
     decision = "BET" if main else "NO BET"
     return {"picks": picks, "agreement": {"A": a_state, "B": b_state, "Joint": joint_state, "Lie 2?": ("Yes" if lie else "No"), "Branch": branch}, "decision": decision, "decision_reason": story, "main_pick": main,
+            "a_state": a_state, "b_state": b_state, "joint_state": joint_state, "lie_2": lie,
+            "predicted_shape": shape, "main_pick_pct": (main.get("pct") if main else None),
             "survivors": [pp for pp in picks if pp["decision"] == "YES"],
             "derived": {pp["field"]: (True if pp["decision"] == "YES" else None) for pp in picks},
             "is_proven_lock": bool(main is not None and branch.startswith("BRANCH 1")),
@@ -917,14 +999,18 @@ def _filt_from_db_row(m):
         if r.get("is_implied"): continue
         picks.append({"key": r.get("category_key"), "label": r.get("label"), "field": r.get("field"), "confidence": r.get("confidence", ""),
                       "a": r.get("a_pct"), "b": r.get("b_pct"), "league": r.get("league_pct"), "avg": r.get("avg_pct"),
-                      "decision": r.get("decision"), "reason": "", "outcome": r.get("outcome")})
+                      "decision": r.get("decision"), "pct": r.get("pct"), "reason": "", "outcome": r.get("outcome")})
     main = None
     for p in picks:
         if p["key"] == m.get("main_pick_key"): main = p
     # rebuild reason from decision — old DB rows can hold a bool in these fields; coerce, never crash
     _dec = m.get("decision")
     _reason = m.get("decision_reason")
-    return {"picks": picks, "agreement": {}, "decision": _dec if isinstance(_dec, str) and _dec else "BET",
+    _log = {"A": m.get("a_state") or "-", "B": m.get("b_state") or "-", "Joint": m.get("joint_state") or "-",
+            "Lie 2?": ("Yes" if m.get("lie_2") else "No"), "Branch": m.get("branch") or "-",
+            "Predicted shape": m.get("predicted_shape") or "—", "Pick": m.get("main_pick_label") or "-"}
+    return {"picks": picks, "agreement": {"A": _log["A"], "B": _log["B"], "Joint": _log["Joint"], "Lie 2?": _log["Lie 2?"], "Branch": _log["Branch"]},
+            "branch": m.get("branch"), "log": _log, "decision": _dec if isinstance(_dec, str) and _dec else "BET",
             "decision_reason": _reason if isinstance(_reason, str) else "", "main_pick": main,
             "survivors": [p for p in picks if p["decision"] == "YES"],
             "derived": {pp["field"]: (True if pp["decision"]=="YES" else None) for pp in picks},
@@ -1038,7 +1124,7 @@ with tab_new:
         facts = parse_filter_data(raw_in.strip()); filt = compute_agreement(facts)
         st.session_state["last_eval"] = {"facts": facts, "filt": filt, "raw": raw_in.strip(), "auto_saved_id": None, "auto_save_msg": ""}
         if filt.get("decision") == "BET":
-            existing = _find_existing_match(facts.get("home_team"), facts.get("away_team"), raw_in.strip())
+            existing = _find_existing_match(facts.get("home_team"), facts.get("away_team"), raw_in.strip(), kickoff_date=facts.get("kickoff_date"))
             if existing:
                 st.session_state["last_eval"]["auto_saved_id"] = existing
                 st.session_state["last_eval"]["auto_save_msg"] = f"Stored — already saved (id {existing}). Run it again anytime, no duplicate created."
@@ -1057,7 +1143,7 @@ with tab_new:
             st.info("No Main — not auto-saved. Save it anyway for monitoring?")
             if ev.get("stored_msg"): st.success(ev["stored_msg"])
             if st.button("Save anyway to Pending", key="save_new"):
-                existing = _find_existing_match(facts.get("home_team"), facts.get("away_team"), ev["raw"])
+                existing = _find_existing_match(facts.get("home_team"), facts.get("away_team"), ev["raw"], kickoff_date=facts.get("kickoff_date"))
                 if existing: st.session_state["last_eval"]["stored_msg"] = f"Stored — already saved (id {existing}). Run it again anytime, no duplicate created."
                 else:
                     mid = save_match(facts, filt, ev["raw"])
@@ -1070,7 +1156,7 @@ with tab_pending:
         if st.button("Remove duplicate rows — keep newest per fixture", key="dedup_pending"):
             _seen = {}; _dups = []
             for _m in pending:  # load_matches is id desc, so first seen per fixture is newest
-                _k = (_norm_team(_m.get("home_team")), _norm_team(_m.get("away_team")))
+                _k = (_norm_team(_m.get("home_team")), _norm_team(_m.get("away_team")), _m.get("kickoff_date"))
                 if _k in _seen: _dups.append(_m["id"])
                 else: _seen[_k] = _m["id"]
             for _did in _dups: _delete_match(_did)
