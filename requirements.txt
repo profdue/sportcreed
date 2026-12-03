@@ -5,3 +5,4 @@ plotly>=5.18.0
 supabase
 python-dotenv
 beautifulsoup4
+PyMuPDF
