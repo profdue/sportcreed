@@ -1,16 +1,29 @@
 
 """
-king.py — SPORTY SAFE UNDER 3.5 ONLY. Old FotMob / averages / league logic REMOVED.
+king.py — A-SUPPORT / B-SUPPORT / JOINT-SUPPORT / BROAD-TOTAL LIE CHECK / PICK.
 
-One test, same for every match. 5/5 = PASS = Safe Under 3.5 conclusion. 4/5 or less = NO MATCH.
-The ONLY 5 headings used (exactly as they appear on SportyBet):
-1. Goal Range — lowest-priced range must be 2-3
-2. Over/Under 3.5 (standalone) — Under 3.5 must be <= 1.45
-3. Over/Under 4.5 (standalone) — Over 4.5 must be >= 4.00
-4. Any Team to lead by 3 Goals at any time — No must be <= 1.20
-5. Both Halves Over 1.5 — Yes must be >= 4.00
-NOT used: 1X2, GG, 1UP, None to Score, Highest Scoring Half. Those are story only, never the test.
-Persistence: Supabase king_matches (SQLite fallback). Design / card / tabs unchanged.
+Rule 0: Never average A and B. A is one team, B is the other. Check A separately,
+check B separately, then check what joins them.
+Every market is normalized first: Implied = 1 / odd, Normalized = Implied / Sum of
+all outcomes in that market. Raw implied is never used. Highest implied is never a pick.
+
+STEP 1 A-SUPPORT (Home alone): A Over 0.5, A Over 1.5, A Over 2.5, A Exact Goals 0/1/2,
+  Opponent Clean Sheet No, A Half Over 0.5 (esp. 2nd half).
+  A STRONG = Over 0.5 norm > 50 AND Exact 1 > Exact 0 AND Clean Sheet No norm > 50
+  AND support in a half (1st or 2nd Half Over 0.5 norm > 50).
+STEP 2 B-SUPPORT (Away alone): same 4 conditions for B.
+STEP 3 JOINT: Teams To Score Both shortest, GG Yes norm > 50, 2-in-a-row Yes norm > 50,
+  Total Over 1.5 norm > 50, 1st Half Over 0.5 norm > 50 AND 2nd Half Over 0.5 norm > 50.
+  (Any Team to lead by 2 is shown as evidence, not part of the STRONG gate.)
+STEP 4 BROAD-TOTAL LIE CHECK: if A STRONG + B STRONG + JOINT STRONG, Under 3.5 is lying
+  even if priced at 71% — it wins mostly on outcomes where A and B do NOT score.
+  Under 3.5 is NEVER picked when it disagrees with A + B + Joint.
+STEP 5 PICK, only if all three agree, most specific first:
+  1. Stronger side to score 2+ (higher Over 1.5 norm), 2. BTTS / GG Yes,
+  3. Stronger side to win, 4. Over 2.5 if Total Over 2.5 norm > 50.
+  NEVER: Under 3.5 alone, Highest implied, 1X2 alone.
+STEP 6 LOG: A? B? Joint? Broad total lied? Pick? Result? — logged in the story + saved row.
+Input: SportyBet PDF upload (paste is fallback). Design / card / tabs unchanged.
 """
 import sqlite3
 import re
@@ -124,6 +137,8 @@ def _sqlite_settle(match_id, home_score, away_score):
             elif f == "under_4_5": actual = (home_score+away_score) <= 4.5
             elif f == "home_under_2_5": actual = home_score <= 2
             elif f == "away_under_2_5": actual = away_score <= 2
+            elif f == "home_over_1_5": actual = home_score >= 2
+            elif f == "away_over_1_5": actual = away_score >= 2
             elif f == "btts": actual = (home_score>0 and away_score>0)
             elif f == "1x": actual = (home_score >= away_score)
             elif f == "x2": actual = (away_score >= home_score)
@@ -210,6 +225,8 @@ def settle_match_db(mid, hs, aws):
             elif f == "under_4_5": actual = (hs+aws) <= 4.5
             elif f == "home_under_2_5": actual = hs <= 2
             elif f == "away_under_2_5": actual = aws <= 2
+            elif f == "home_over_1_5": actual = hs >= 2
+            elif f == "away_over_1_5": actual = aws >= 2
             elif f == "btts": actual = (hs>0 and aws>0)
             elif f == "1x": actual = (hs >= aws)
             elif f == "x2": actual = (aws >= hs)
@@ -240,139 +257,252 @@ def load_matches(pending_only=False, settled_only=False):
     return out
 
 # ---------------- Parse ----------------
-def parse_filter_data(raw: str) -> dict:
-    """Parse SportyBet pasted page text for the 5-heading Safe Under 3.5 test ONLY.
+def extract_pdf_text(file_bytes: bytes) -> str:
+    """Extract text from an uploaded SportyBet PDF. PyMuPDF first, pypdf/PyPDF2 fallback."""
+    try:
+        import fitz  # PyMuPDF
+        doc = fitz.open(stream=file_bytes, filetype="pdf")
+        return "\n".join(p.get_text() for p in doc)
+    except Exception:
+        pass
+    try:
+        from pypdf import PdfReader
+    except Exception:
+        try:
+            from PyPDF2 import PdfReader
+        except Exception:
+            return ""
+    try:
+        import io as _io
+        reader = PdfReader(_io.BytesIO(file_bytes))
+        return "\n".join((p.extract_text() or "") for p in reader.pages)
+    except Exception:
+        return ""
 
-    Returns {"sections": {...}, "home_team": ..., "away_team": ..., "warnings": [...]}
-    sections keys: goal_range, under_3_5, over_4_5, lead_by_3_no, both_halves_yes.
-    Handles BOTH copy formats:
-      visual copy:  "Over 4.5 6.00 | Under 4.5 1.15"  (label then price)
-      PDF extract:  "6.00 | Over 4.5 | 1.15 | Under 4.5"  (price then label)
-    by pairing tokens in order inside each heading block, instead of assuming one order.
-    Lookalikes are rejected: Goal Bounds is not Goal Range; "1X2 & Over/Under",
-    "Double Chance & Over/Under", team Over/Under, half Over/Under, Bookings/Corners
-    Over/Under are not the standalone Over/Under; "Home/Away Team to lead by 3"
-    is not "Any Team to lead by 3"; "Both Halves Under 1.5" is not "Both Halves Over 1.5".
+def _strip_pdf_noise(text: str) -> str:
+    """Remove SportyBet PDF print footers/URLs/page markers that split a heading
+    from its prices across a page break (e.g. Both Halves Over 1.5 heading at the
+    bottom of p.4, its Yes/No prices at the top of p.5)."""
+    text = re.sub(r"https?://\S+", " ", text)
+    text = re.sub(r"\d{1,2}/\d{1,2}/\d{2,4},\s*\d{1,2}:\d{2}\s*(AM|PM)", " ", text, flags=re.I)
+    text = re.sub(r"---PAGE\s*\d+---", " ", text, flags=re.I)
+    text = re.sub(r"\|\s*Sports\s*\|\s*SportyBet\s*\|", " ", text, flags=re.I)
+    text = re.sub(r"\|\s*\d+/\d+\s*\|", " ", text)
+    return text
+
+def parse_filter_data(raw: str) -> dict:
+    """Parse SportyBet PDF text for the A / B / Joint breakdown ONLY.
+
+    Returns {"sections": {...}, "home_team": ..., "away_team": ..., "warnings": [...]}.
+    sections hold ODDS (not percentages): each market is {outcome: odd}.
+    Normalization happens in compute_agreement, never here, never with raw implied.
+    Heading lookalikes are rejected: half markets, combo markets (1X2 &, Double Chance &,
+    Over/Under & GG/NG), "GG/NG 2+", "1st/2nd Half GG/NG" are not the standalone headings.
     """
-    text = re.sub(r"\s+", " ", raw or "")
+    text = re.sub(r"\s+", " ", _strip_pdf_noise(raw or ""))
     warnings = []
 
     def _pair_block(block, labels):
-        """Pair prices and labels inside one heading block, in order.
-        labels: list of label strings to look for, e.g. ["Over 3.5", "Under 3.5"].
-        Returns {label: price} or {}.
-        The tokeniser matches WHOLE labels first. Otherwise the "3.5" inside
-        "Over 3.5" is read as a stray price, and every pair after it shifts by one
-        (Over 4.5 would steal Under 3.5's price). Labels that were NOT asked for
-        (e.g. "Over 3.5" when asking for "Over 4.5") are consumed and skipped.
-        """
         label_alt = "|".join(re.escape(l) for l in labels)
-        # group1 = wanted label | group2 = other label-like token to skip | group3 = price
         pat = r"(" + label_alt + r")|(Over\s*[0-9]+\.[0-9]+|Under\s*[0-9]+\.[0-9]+|[0-9]+-[0-9]+\+?|7\+)|([0-9]+\.[0-9]+)"
-        toks = []  # ("price", value) or ("label", name)
+        toks = []
         for m in re.finditer(pat, block):
-            if m.group(1) is not None:
-                toks.append(("label", m.group(1)))
-            elif m.group(2) is not None:
-                continue  # other label-like token: consume, do not emit
-            else:
-                toks.append(("price", float(m.group(3))))
+            if m.group(1) is not None: toks.append(("label", m.group(1)))
+            elif m.group(2) is not None: continue
+            else: toks.append(("price", float(m.group(3))))
         out = {}
         i = 0
         while i < len(toks):
-            # FIRST pair per label wins. The block window can run into the NEXT heading
-            # (e.g. "Any Team to lead by 3 ... No 1.18 | Home Team to lead by 1 ... No 2.79"),
-            # and overwriting would steal the next heading's price.
             if toks[i][0] == "price" and i + 1 < len(toks) and toks[i+1][0] == "label":
                 if toks[i+1][1] not in out: out[toks[i+1][1]] = toks[i][1]
-                i += 2  # price then label
+                i += 2
             elif toks[i][0] == "label" and i + 1 < len(toks) and toks[i+1][0] == "price":
                 if toks[i][1] not in out: out[toks[i][1]] = toks[i+1][1]
-                i += 2  # label then price
-            else:
-                i += 1
+                i += 2
+            else: i += 1
         return out
 
+    def _yes_no(heading_exact, skip_if_half_before=True):
+        """First occurrence of an exact Yes/No heading. Returns (yes_odd, no_odd)."""
+        for m in re.finditer(re.escape(heading_exact), text, flags=re.I):
+            pre = text[max(0, m.start()-40): m.start()]
+            if skip_if_half_before and re.search(r"Half", pre, flags=re.I): continue
+            if "&" in pre[-8:]: continue
+            block = text[m.end(): m.end()+500]
+            pairs = _pair_block(block, ["Yes", "No"])
+            if "Yes" in pairs and "No" in pairs: return pairs.get("Yes"), pairs.get("No")
+        return None, None
+
     def _standalone_over_under(line):
-        """Standalone Over/Under only. line = '3.5' or '4.5'. Returns (over, under) or (None, None)."""
+        """Standalone Over/Under only, for line like '0.5'/'1.5'/'2.5'/'3.5'. Returns (over, under)."""
         for m in re.finditer(r"Over/Under", text):
-            ctx_start = max(0, m.start() - 120)
-            before = text[ctx_start:m.start()]
-            # Reject combo / team / half / stats headings: the heading line itself
-            # is the text after the previous heading-like break — check the 120 chars before.
-            # A standalone heading has NO '&', NO team name, NO half/stats word in that window
-            # after the last '|' / heading boundary. Simpler: reject if '&' or a banned word
-            # appears between the previous label and this heading.
-            window = text[max(0, m.start()-80): m.start()+80]
-            # The block for THIS heading only: stop at the NEXT "Over/Under" heading.
-            # Without this, the 3.5 block's prices bleed into the 4.5 query (and vice versa).
+            pre30 = text[max(0, m.start()-30): m.start()]
+            if re.search(r"&\s*$", pre30): continue
+            if re.search(r"(Home Team|Away Team|1st Half|2nd Half|Early Goals|Double Chance|1X2|Bookings|Corners|Shots|Fouls|Saves|Offsides|Tackles|Goal Kicks)\s*[-\u2013]?\s*$", pre30, flags=re.I): continue
+            # Team-named headings: "<Team> Over/Under" — the team name sits right before
+            if re.search(r"[A-Za-z][A-Za-z .'-]{2,40}\s*$", pre30) and "vs" not in pre30.lower(): continue
             nxt = text.find("Over/Under", m.end())
             block_end = nxt if nxt != -1 else m.end() + 250
             block = text[m.end(): block_end]
-            if f"Over {line}" not in block or f"Under {line}" not in block:
-                continue
-            # Banned ONLY if the banned word is directly attached to this heading,
-            # e.g. "Tottenham Over/Under", "1X2 & Over/Under", "1st Half - Over/Under".
-            # A wide window would falsely reject the real block because "Fulham"
-            # appears in the match title ("Tottenham vs Fulham") just above it.
-            pre30 = text[max(0, m.start()-30): m.start()]
-            if re.search(r"&\s*$", pre30): continue
-            if re.search(r"(Tottenham|Fulham|Home Team|Away Team|1st Half|2nd Half|Early Goals|Double Chance|1X2|Bookings|Corners|Shots|Fouls|Saves|Offsides|Tackles|Goal Kicks)\s*[-\u2013]?\s*$", pre30, flags=re.I):
-                continue
-            # Also reject if the block itself is a combo table (contains Home/Draw/Away headers)
+            if f"Over {line}" not in block or f"Under {line}" not in block: continue
             if re.search(r"Home\s+Draw\s+Away|Home/Draw|Draw/Away", block): continue
-            pairs = _pair_block(block[:200], [f"Over {line}", f"Under {line}"])
+            pairs = _pair_block(block[:220], [f"Over {line}", f"Under {line}"])
             if f"Over {line}" in pairs and f"Under {line}" in pairs:
                 return pairs[f"Over {line}"], pairs[f"Under {line}"]
         return None, None
 
-    def _yes_no(heading_exact):
-        m = re.search(re.escape(heading_exact), text, flags=re.I)
-        if not m: return None, None
-        block = text[m.end(): m.end()+120]
-        pairs = _pair_block(block, ["Yes", "No"])
-        return pairs.get("Yes"), pairs.get("No")
-
-    # 1. Goal Range — ONE heading, not Goal Bounds
-    goal_range = {}
-    for m in re.finditer(r"Goal Range\b(?!\s*Bounds)", text, flags=re.I):
-        block = text[m.end(): m.end()+250]
-        pairs = _pair_block(block, ["0-1", "2-3", "3-4", "4-6", "7+"])
-        if len(pairs) >= 3:
-            goal_range = pairs; break
-
-    # 2/3. Standalone Over/Under 3.5 / 4.5
-    _o35, u35 = _standalone_over_under("3.5")
-    o45, _u45 = _standalone_over_under("4.5")
-
-    # 4. Any Team to lead by 3 — No
-    _yes3, no3 = _yes_no("Any Team to lead by 3 Goals at any time")
-
-    # 5. Both Halves Over 1.5 — Yes (exact heading; "Both Halves Under 1.5" is a different heading)
-    yes_bh, _no_bh = _yes_no("Both Halves Over 1.5")
-
-    if not goal_range: warnings.append("goal_range")
-    if u35 is None: warnings.append("under_3_5")
-    if o45 is None: warnings.append("over_4_5")
-    if no3 is None: warnings.append("lead_by_3_no")
-    if yes_bh is None: warnings.append("both_halves_yes")
-
-    # Teams: "Tottenham vs Fulham" or "Tottenham_vs_Fulham" in URL/text
+    # ---- Teams: "X vs Y" ----
     home_team = away_team = None
     mm = re.search(r"([A-Za-z][A-Za-z .'-]{2,40})\s+vs\s+([A-Za-z][A-Za-z .'-]{2,40})", text)
-    if mm:
-        home_team, away_team = mm.group(1).strip(), mm.group(2).strip()
+    if mm: home_team, away_team = mm.group(1).strip(), mm.group(2).strip()
     else:
         mm = re.search(r"([A-Za-z][A-Za-z]+)_vs_([A-Za-z][A-Za-z]+)", text)
         if mm: home_team, away_team = mm.group(1).strip(), mm.group(2).strip()
 
-    sections = {
-        "goal_range": goal_range,
-        "under_3_5": {"price": u35},
-        "over_4_5": {"price": o45},
-        "lead_by_3_no": {"price": no3},
-        "both_halves_yes": {"price": yes_bh},
+    # ---- 1X2 main: first "1X2" NOT followed by " -" (not 1UP / 2UP / Never Down) ----
+    one_x_two = {}
+    for m in re.finditer(r"1X2", text):
+        after = text[m.end(): m.end()+6]
+        if after.strip().startswith("-"): continue
+        block = text[m.end(): m.end()+200]
+        pairs = _pair_block(block, ["Home", "Draw", "Away"])
+        if len(pairs) == 3: one_x_two = pairs; break
+
+    # ---- Team Over/Under (full-time only): "<Team> Over/Under" repeated per line ----
+    def _team_ou(team):
+        out = {}
+        if not team: return out
+        for m in re.finditer(re.escape(team + " Over/Under"), text):
+            pre = text[max(0, m.start()-40): m.start()]
+            if re.search(r"Half", pre, flags=re.I): continue  # half version, not full-time
+            # Bound at the NEXT "Over/Under" of ANY team. Bounding at the next SAME-team
+            # heading lets the block run into the other team's market (Rijeka's 2.5 block
+            # ran into Dinamo's 0.5 line and stole it). No 200-char cut: PDF noise
+            # (league list) can push the real prices past 200 chars.
+            nxt = text.find("Over/Under", m.end())
+            block = text[m.end(): (nxt if nxt != -1 else m.end()+600)]
+            pairs = _pair_block(block, ["Over 0.5", "Under 0.5", "Over 1.5", "Under 1.5",
+                                        "Over 2.5", "Under 2.5", "Over 3.5", "Under 3.5"])
+            for line in ["0.5", "1.5", "2.5", "3.5"]:
+                if f"Over {line}" in pairs and f"Under {line}" in pairs and line not in out:
+                    out[line] = {"Over": pairs[f"Over {line}"], "Under": pairs[f"Under {line}"]}
+        return out
+
+    # ---- Exact Goals (full-time): "Exact Goals | Home Team Goals | ... Away Team Goals | ..." ----
+    exact = {"home": {}, "away": {}}
+    for m in re.finditer(r"Exact Goals", text):
+        pre = text[max(0, m.start()-40): m.start()]
+        if re.search(r"Half", pre, flags=re.I): continue  # 1st/2nd Half Exact Goals, not full-time
+        block = text[m.end(): m.end()+600]
+        # Home Team Goals ... Away Team Goals ...
+        hm = re.search(r"Home Team Goals", block)
+        am = re.search(r"Away Team Goals", block)
+        if not hm or not am: continue
+        home_part = block[hm.end(): am.start()]
+        away_part = block[am.end(): am.end()+200]
+        def _exact_pairs(part):
+            # format: "4.90 0 2.90 1 3.33 2 3.60 3+" = price then label
+            pairs = {}
+            for pm in re.finditer(r"([0-9]+\.[0-9]+)\s+(0|1|2|3\+)", part):
+                if pm.group(2) not in pairs: pairs[pm.group(2)] = float(pm.group(1))
+            return pairs
+        exact["home"] = _exact_pairs(home_part)
+        exact["away"] = _exact_pairs(away_part)
+        break
+
+    # ---- Clean Sheet (full-time): "Home/Away Team Clean Sheet | Yes | No" ----
+    home_cs_yes, home_cs_no = _yes_no("Home Team Clean Sheet")
+    away_cs_yes, away_cs_no = _yes_no("Away Team Clean Sheet")
+
+    # ---- Half team Over/Under 0.5: "1st half - <Team> Over/Under" / "2nd Half - <Team> Over/Under" ----
+    def _half_team_ou(team, half_pat):
+        if not team: return {}
+        for m in re.finditer(half_pat + re.escape(team + " Over/Under"), text, flags=re.I):
+            nxt = text.find("Over/Under", m.end())
+            block = text[m.end(): (nxt if nxt != -1 else m.end()+200)]
+            pairs = _pair_block(block, ["Over 0.5", "Under 0.5"])
+            if "Over 0.5" in pairs and "Under 0.5" in pairs:
+                return {"Over": pairs["Over 0.5"], "Under": pairs["Under 0.5"]}
+        return {}
+    half_team = {
+        "home_1st": _half_team_ou(home_team, r"1st\s+half\s*-\s*"),
+        "home_2nd": _half_team_ou(home_team, r"2nd\s+Half\s*-\s*"),
+        "away_1st": _half_team_ou(away_team, r"1st\s+half\s*-\s*"),
+        "away_2nd": _half_team_ou(away_team, r"2nd\s+Half\s*-\s*"),
     }
+
+    # ---- Half total Over/Under 0.5: "1st Half - Over/Under" / "2nd Half - Over/Under" with Over 0.5 ----
+    def _half_total_ou(half_pat):
+        for m in re.finditer(half_pat + r"Over/Under", text, flags=re.I):
+            nxt = text.find("Over/Under", m.end())
+            block = text[m.end(): (nxt if nxt != -1 else m.end()+200)]
+            pairs = _pair_block(block[:200], ["Over 0.5", "Under 0.5"])
+            if "Over 0.5" in pairs and "Under 0.5" in pairs:
+                return {"Over": pairs["Over 0.5"], "Under": pairs["Under 0.5"]}
+        return {}
+    half_total = {
+        "1st": _half_total_ou(r"1st\s+Half\s*-\s*"),
+        "2nd": _half_total_ou(r"2nd\s+Half\s*-\s*"),
+    }
+
+    # ---- Teams to Score: "Teams to Score | <None> None <Only Home> Only Home <Only Away> Only Away <Both> Both teams" ----
+    teams_to_score = {}
+    m = re.search(r"Teams to Score", text, flags=re.I)
+    if m:
+        block = text[m.end(): m.end()+250]
+        teams_to_score = _pair_block(block, ["None", "Only Home", "Only Away", "Both teams"])
+
+    # ---- GG/NG standalone: "GG/NG | Yes | No" — not "GG/NG 2+", not half, not combo ----
+    gg_yes = gg_no = None
+    for m in re.finditer(r"GG/NG", text):
+        after = text[m.end(): m.end()+8]
+        if "2+" in after: continue
+        pre = text[max(0, m.start()-40): m.start()]
+        if re.search(r"Half", pre, flags=re.I): continue
+        if "&" in pre[-8:]: continue
+        block = text[m.end(): m.end()+200]
+        pairs = _pair_block(block, ["Yes", "No"])
+        if "Yes" in pairs and "No" in pairs:
+            gg_yes, gg_no = pairs["Yes"], pairs["No"]; break
+
+    # ---- Any Team To Score 2 or More Goals in a Row ----
+    row2_yes, row2_no = _yes_no("Any Team To Score 2 or More Goals in a Row")
+    # ---- Any Team to lead by 2 Goals at any time (evidence, not part of STRONG gate) ----
+    lead2_yes, lead2_no = _yes_no("Any Team to lead by 2 Goals at any time")
+
+    # ---- Total Over/Under standalone ----
+    total_ou = {}
+    for line in ["0.5", "1.5", "2.5", "3.5"]:
+        o, u = _standalone_over_under(line)
+        if o is not None and u is not None: total_ou[line] = {"Over": o, "Under": u}
+
+    sections = {
+        "one_x_two": one_x_two,
+        "home_ou": _team_ou(home_team),
+        "away_ou": _team_ou(away_team),
+        "exact": exact,
+        "home_cs": {"Yes": home_cs_yes, "No": home_cs_no},
+        "away_cs": {"Yes": away_cs_yes, "No": away_cs_no},
+        "half_team": half_team,
+        "half_total": half_total,
+        "teams_to_score": teams_to_score,
+        "gg": {"Yes": gg_yes, "No": gg_no},
+        "row2": {"Yes": row2_yes, "No": row2_no},
+        "lead2": {"Yes": lead2_yes, "No": lead2_no},
+        "total_ou": total_ou,
+    }
+    # Warnings for anything missing
+    if not one_x_two: warnings.append("1x2")
+    if not (sections["home_ou"] or {}).get("0.5"): warnings.append("home_ou")
+    if not (sections["away_ou"] or {}).get("0.5"): warnings.append("away_ou")
+    if not exact["home"]: warnings.append("exact_home")
+    if not exact["away"]: warnings.append("exact_away")
+    if home_cs_no is None: warnings.append("home_cs")
+    if away_cs_no is None: warnings.append("away_cs")
+    if not teams_to_score: warnings.append("teams_to_score")
+    if gg_yes is None: warnings.append("gg")
+    if row2_yes is None: warnings.append("row2")
+    if not total_ou.get("1.5"): warnings.append("total_over15")
     return {"sections": sections, "home_team": home_team, "away_team": away_team, "warnings": warnings}
 
 # ---------------- Final Logic ----------------
@@ -385,71 +515,170 @@ def _num(sec, k):
     except Exception: return None
 
 
-def compute_agreement(facts: dict) -> dict:
-    """SPORTY SAFE UNDER 3.5 — the ONLY logic. 5/5 = PASS, else NO MATCH.
+def _norm(odds: dict) -> dict:
+    """Normalize one market: Implied = 1/odd, Normalized = Implied / Sum(Implied) * 100.
+    Raw implied is never returned. Missing/zero odds are dropped, never averaged in."""
+    imp = {}
+    for k, v in (odds or {}).items():
+        try:
+            if v is not None and float(v) > 0: imp[k] = 1.0 / float(v)
+        except Exception: pass
+    s = sum(imp.values())
+    if s <= 0: return {}
+    return {k: round(v / s * 100.0, 1) for k, v in imp.items()}
 
-    Checks (thresholds are the user's, frozen):
-      1. Goal Range — lowest-priced range must be 2-3
-      2. Under 3.5 (standalone) — price <= 1.45
-      3. Over 4.5 (standalone) — price >= 4.00
-      4. Any Team to lead by 3 — No <= 1.20
-      5. Both Halves Over 1.5 — Yes >= 4.00
-    One pick ever: Under 3.5 YES on 5/5, else one SKIP pick. No Under 4.5, no other markets.
-    """
+def _norm2(over_odd, under_odd):
+    """Normalize a 2-outcome Over/Under or Yes/No market. Returns (over_norm, under_norm) or (None, None)."""
+    if over_odd is None or under_odd is None: return None, None
+    try:
+        io, iu = 1.0 / float(over_odd), 1.0 / float(under_odd)
+    except Exception: return None, None
+    s = io + iu
+    if s <= 0: return None, None
+    return round(io / s * 100.0, 1), round(iu / s * 100.0, 1)
+
+def compute_agreement(facts: dict) -> dict:
+    """A-SUPPORT / B-SUPPORT / JOINT / LIE CHECK / PICK / LOG. No averaging, no highest implied."""
     secs = facts.get("sections", {}) or {}
     home_team = facts.get("home_team") or "Home"
     away_team = facts.get("away_team") or "Away"
 
-    gr = secs.get("goal_range") or {}
-    u35 = (secs.get("under_3_5") or {}).get("price")
-    o45 = (secs.get("over_4_5") or {}).get("price")
-    no3 = (secs.get("lead_by_3_no") or {}).get("price")
-    yes_bh = (secs.get("both_halves_yes") or {}).get("price")
+    # ---- STEP 1: A-SUPPORT (Home alone) ----
+    home_ou = secs.get("home_ou") or {}
+    a_o05 = _norm2((home_ou.get("0.5") or {}).get("Over"), (home_ou.get("0.5") or {}).get("Under"))
+    a_o15 = _norm2((home_ou.get("1.5") or {}).get("Over"), (home_ou.get("1.5") or {}).get("Under"))
+    a_o25 = _norm2((home_ou.get("2.5") or {}).get("Over"), (home_ou.get("2.5") or {}).get("Under"))
+    a_exact = _norm((secs.get("exact") or {}).get("home") or {})
+    # Opponent Clean Sheet No = Away Team Clean Sheet No (does B keep A out?)
+    away_cs = secs.get("away_cs") or {}
+    a_cs_no = _norm2(away_cs.get("Yes"), away_cs.get("No"))[1]
+    half_team = secs.get("half_team") or {}
+    a_h1 = _norm2((half_team.get("home_1st") or {}).get("Over"), (half_team.get("home_1st") or {}).get("Under"))
+    a_h2 = _norm2((half_team.get("home_2nd") or {}).get("Over"), (half_team.get("home_2nd") or {}).get("Under"))
+    a_checks = {
+        "Over 0.5 norm > 50": bool(a_o05[0] is not None and a_o05[0] > 50),
+        "Exact 1 > Exact 0": bool(a_exact.get("1") is not None and a_exact.get("0") is not None and a_exact["1"] > a_exact["0"]),
+        "Clean Sheet No norm > 50": bool(a_cs_no is not None and a_cs_no > 50),
+        "Half support (1st or 2nd Half Over 0.5 norm > 50)": bool((a_h1[0] is not None and a_h1[0] > 50) or (a_h2[0] is not None and a_h2[0] > 50)),
+    }
+    a_strong = all(a_checks.values())
 
-    checks = []
-    if gr:
-        lowest = min(gr, key=lambda k: gr[k])
-        checks.append({"heading": "Goal Range",
-                       "read": f"Lowest = {lowest} @ {gr[lowest]:.2f} | " + ", ".join(f"{k} @{v:.2f}" for k, v in gr.items()),
-                       "rule": "Lowest must be 2-3", "pass": bool(lowest == "2-3")})
-    else:
-        checks.append({"heading": "Goal Range", "read": "NOT FOUND", "rule": "Lowest must be 2-3", "pass": False})
-    checks.append({"heading": "Over/Under 3.5 (standalone)",
-                   "read": f"Under 3.5 @ {u35:.2f}" if u35 is not None else "NOT FOUND",
-                   "rule": "Under 3.5 <= 1.45", "pass": bool(u35 is not None and u35 <= 1.45)})
-    checks.append({"heading": "Over/Under 4.5 (standalone)",
-                   "read": f"Over 4.5 @ {o45:.2f}" if o45 is not None else "NOT FOUND",
-                   "rule": "Over 4.5 >= 4.00", "pass": bool(o45 is not None and o45 >= 4.00)})
-    checks.append({"heading": "Any Team to lead by 3 Goals at any time",
-                   "read": f"No @ {no3:.2f}" if no3 is not None else "NOT FOUND",
-                   "rule": "No <= 1.20", "pass": bool(no3 is not None and no3 <= 1.20)})
-    checks.append({"heading": "Both Halves Over 1.5",
-                   "read": f"Yes @ {yes_bh:.2f}" if yes_bh is not None else "NOT FOUND",
-                   "rule": "Yes >= 4.00", "pass": bool(yes_bh is not None and yes_bh >= 4.00)})
+    # ---- STEP 2: B-SUPPORT (Away alone) — same 4, never mixed with A ----
+    away_ou = secs.get("away_ou") or {}
+    b_o05 = _norm2((away_ou.get("0.5") or {}).get("Over"), (away_ou.get("0.5") or {}).get("Under"))
+    b_o15 = _norm2((away_ou.get("1.5") or {}).get("Over"), (away_ou.get("1.5") or {}).get("Under"))
+    b_o25 = _norm2((away_ou.get("2.5") or {}).get("Over"), (away_ou.get("2.5") or {}).get("Under"))
+    b_exact = _norm((secs.get("exact") or {}).get("away") or {})
+    home_cs = secs.get("home_cs") or {}
+    b_cs_no = _norm2(home_cs.get("Yes"), home_cs.get("No"))[1]
+    b_h1 = _norm2((half_team.get("away_1st") or {}).get("Over"), (half_team.get("away_1st") or {}).get("Under"))
+    b_h2 = _norm2((half_team.get("away_2nd") or {}).get("Over"), (half_team.get("away_2nd") or {}).get("Under"))
+    b_checks = {
+        "Over 0.5 norm > 50": bool(b_o05[0] is not None and b_o05[0] > 50),
+        "Exact 1 > Exact 0": bool(b_exact.get("1") is not None and b_exact.get("0") is not None and b_exact["1"] > b_exact["0"]),
+        "Clean Sheet No norm > 50": bool(b_cs_no is not None and b_cs_no > 50),
+        "Half support (1st or 2nd Half Over 0.5 norm > 50)": bool((b_h1[0] is not None and b_h1[0] > 50) or (b_h2[0] is not None and b_h2[0] > 50)),
+    }
+    b_strong = all(b_checks.values())
 
-    score = sum(1 for c in checks if c["pass"])
-    passed = (score == 5)
-    lines = " | ".join(f"{'PASS' if c['pass'] else 'FAIL'} {c['heading']}: {c['read']} ({c['rule']})" for c in checks)
+    # ---- STEP 3: JOINT ----
+    tts = _norm(secs.get("teams_to_score") or {})
+    both_shortest = bool(tts and tts.get("Both teams") is not None and tts["Both teams"] == max(tts.values()))
+    gg = secs.get("gg") or {}
+    gg_yes = _norm2(gg.get("Yes"), gg.get("No"))[0]
+    row2 = secs.get("row2") or {}
+    row2_yes = _norm2(row2.get("Yes"), row2.get("No"))[0]
+    lead2 = secs.get("lead2") or {}
+    lead2_yes = _norm2(lead2.get("Yes"), lead2.get("No"))[0]
+    total_ou = secs.get("total_ou") or {}
+    tot_o05 = _norm2((total_ou.get("0.5") or {}).get("Over"), (total_ou.get("0.5") or {}).get("Under"))
+    tot_o15 = _norm2((total_ou.get("1.5") or {}).get("Over"), (total_ou.get("1.5") or {}).get("Under"))
+    tot_o25 = _norm2((total_ou.get("2.5") or {}).get("Over"), (total_ou.get("2.5") or {}).get("Under"))
+    tot_u35 = _norm2((total_ou.get("3.5") or {}).get("Over"), (total_ou.get("3.5") or {}).get("Under"))
+    half_total = secs.get("half_total") or {}
+    ht1 = _norm2((half_total.get("1st") or {}).get("Over"), (half_total.get("1st") or {}).get("Under"))
+    ht2 = _norm2((half_total.get("2nd") or {}).get("Over"), (half_total.get("2nd") or {}).get("Under"))
+    j_checks = {
+        "Both shortest in Teams To Score": both_shortest,
+        "GG Yes norm > 50": bool(gg_yes is not None and gg_yes > 50),
+        "2-in-a-row Yes norm > 50": bool(row2_yes is not None and row2_yes > 50),
+        "Total Over 1.5 norm > 50": bool(tot_o15[0] is not None and tot_o15[0] > 50),
+        "Halves: 1st + 2nd Half Over 0.5 norm > 50": bool(ht1[0] is not None and ht1[0] > 50 and ht2[0] is not None and ht2[0] > 50),
+    }
+    joint_strong = all(j_checks.values())
+
+    # ---- STEP 4: BROAD-TOTAL LIE CHECK ----
+    # Under 3.5 wins on 0-0, 1-0, 0-1, 2-0, 0-2, 1-1, 2-1, 1-2 — half of those are games
+    # where at least one side blanks, contradicting A + B + Joint. If A + B + Joint all say
+    # "score", Under 3.5 is lying even if priced at 71%. It is NEVER picked on disagreement.
+    u35_norm = tot_u35[1]  # normalized Under 3.5
+    lie = bool(a_strong and b_strong and joint_strong)
+    lie_note = ""
+    if lie:
+        lie_note = f"Broad total LIED: Under 3.5 norm {u35_norm}% looks safe, but A + B + Joint all say score — Under 3.5 wins mostly on outcomes where a side blanks. Never pick it here."
+
+    # ---- STEP 5: PICK, only if all three agree ----
+    def _fmt(v): return f"{v}%" if v is not None else "-"
+    a_line = f"A {home_team}: Over 0.5 {_fmt(a_o05[0])}, Over 1.5 (2+) {_fmt(a_o15[0])}, Over 2.5 (3+) {_fmt(a_o25[0])}, Exact 0 {_fmt(a_exact.get('0'))} / 1 {_fmt(a_exact.get('1'))} / 2 {_fmt(a_exact.get('2'))}, Opp Clean Sheet No {_fmt(a_cs_no)}, Half Over 0.5 1st {_fmt(a_h1[0])} / 2nd {_fmt(a_h2[0])} -> {'STRONG' if a_strong else 'WEAK'}"
+    b_line = f"B {away_team}: Over 0.5 {_fmt(b_o05[0])}, Over 1.5 (2+) {_fmt(b_o15[0])}, Over 2.5 (3+) {_fmt(b_o25[0])}, Exact 0 {_fmt(b_exact.get('0'))} / 1 {_fmt(b_exact.get('1'))} / 2 {_fmt(b_exact.get('2'))}, Opp Clean Sheet No {_fmt(b_cs_no)}, Half Over 0.5 1st {_fmt(b_h1[0])} / 2nd {_fmt(b_h2[0])} -> {'STRONG' if b_strong else 'WEAK'}"
+    j_line = f"Joint: Both {_fmt(tts.get('Both teams'))} (shortest: {'yes' if both_shortest else 'no'}), GG Yes {_fmt(gg_yes)}, 2-in-a-row Yes {_fmt(row2_yes)}, Lead-by-2 Yes {_fmt(lead2_yes)} (evidence), Total Over 0.5 {_fmt(tot_o05[0])} / Over 1.5 {_fmt(tot_o15[0])} / Over 2.5 {_fmt(tot_o25[0])}, Halves Over 0.5 1st {_fmt(ht1[0])} / 2nd {_fmt(ht2[0])} -> {'STRONG' if joint_strong else 'WEAK'}"
+
     picks = []
-    if passed:
-        story = f"{home_team} vs {away_team}. 5/5 PASS — Safe Under 3.5. {lines}"
-        reason = f"Safe Under 3.5 needs 5/5. {lines} -> PASS."
-        picks.append({"key": "under_3_5", "label": "Total under 3.5", "field": "under_3_5",
-                      "confidence": "SAFE UNDER 3.5 — 5/5", "a": None, "b": None, "league": None, "avg": None,
-                      "decision": "YES", "reason": reason, "outcome": None, "tier": "SAFE UNDER 3.5 — 5/5"})
+    log = {"A": "STRONG" if a_strong else "WEAK", "B": "STRONG" if b_strong else "WEAK",
+           "Joint": "STRONG" if joint_strong else "WEAK", "Broad total lied?": "Yes" if lie else "No",
+           "Pick": "", "Result": ""}
+    if a_strong and b_strong and joint_strong:
+        # Stronger side = higher Over 1.5 (2+) norm; tiebreak Over 2.5 (3+) norm.
+        a2, b2 = (a_o15[0] or 0), (b_o15[0] or 0)
+        a3, b3 = (a_o25[0] or 0), (b_o25[0] or 0)
+        stronger = "home" if (a2, a3) >= (b2, b3) else "away"
+        stronger_name = home_team if stronger == "home" else away_team
+        stronger_2p = a2 if stronger == "home" else b2
+        if stronger == "home":
+            picks.append({"key": "home_over_1_5", "label": f"{home_team} to score 2+", "field": "home_over_1_5",
+                          "confidence": f"Stronger 2+ {_fmt(stronger_2p)}", "a": None, "b": None, "league": None, "avg": None,
+                          "decision": "YES", "reason": f"Stronger side on 2+: {home_team} Over 1.5 norm {stronger_2p}% vs {away_team} {b2}%.", "outcome": None, "tier": "PICK 1"})
+            picks.append({"key": "btts", "label": "Both Teams To Score / GG Yes", "field": "btts",
+                          "confidence": f"GG Yes {_fmt(gg_yes)}", "a": None, "b": None, "league": None, "avg": None,
+                          "decision": "YES", "reason": f"Joint STRONG: Both shortest { _fmt(tts.get('Both teams'))}, GG Yes {_fmt(gg_yes)}.", "outcome": None, "tier": "PICK 2"})
+            picks.append({"key": "1x", "label": f"{home_team} to win", "field": "1x",
+                          "confidence": "Stronger side", "a": None, "b": None, "league": None, "avg": None,
+                          "decision": "YES", "reason": f"Stronger side on 2+/3+ is {home_team}, so {home_team} to win.", "outcome": None, "tier": "PICK 3"})
+        else:
+            picks.append({"key": "away_over_1_5", "label": f"{away_team} to score 2+", "field": "away_over_1_5",
+                          "confidence": f"Stronger 2+ {_fmt(stronger_2p)}", "a": None, "b": None, "league": None, "avg": None,
+                          "decision": "YES", "reason": f"Stronger side on 2+: {away_team} Over 1.5 norm {stronger_2p}% vs {home_team} {a2}%.", "outcome": None, "tier": "PICK 1"})
+            picks.append({"key": "btts", "label": "Both Teams To Score / GG Yes", "field": "btts",
+                          "confidence": f"GG Yes {_fmt(gg_yes)}", "a": None, "b": None, "league": None, "avg": None,
+                          "decision": "YES", "reason": f"Joint STRONG: Both shortest {_fmt(tts.get('Both teams'))}, GG Yes {_fmt(gg_yes)}.", "outcome": None, "tier": "PICK 2"})
+            picks.append({"key": "x2", "label": f"{away_team} to win", "field": "x2",
+                          "confidence": "Stronger side", "a": None, "b": None, "league": None, "avg": None,
+                          "decision": "YES", "reason": f"Stronger side on 2+/3+ is {away_team}, so {away_team} to win.", "outcome": None, "tier": "PICK 3"})
+        if tot_o25[0] is not None and tot_o25[0] > 50:
+            picks.append({"key": "over_2_5", "label": "Total Over 2.5", "field": "over_2_5",
+                          "confidence": f"Over 2.5 norm {_fmt(tot_o25[0])}", "a": None, "b": None, "league": None, "avg": None,
+                          "decision": "YES", "reason": f"Joint supports it: Total Over 2.5 norm {_fmt(tot_o25[0])}.", "outcome": None, "tier": "PICK 4"})
         main = picks[0]
+        pick_txt = " + ".join(p["label"] for p in picks)
+        log["Pick"] = pick_txt
+        story = f"{home_team} vs {away_team}. A STRONG + B STRONG + JOINT STRONG = PICK. {a_line} | {b_line} | {j_line} | {lie_note} | PICK: {pick_txt}"
     else:
-        story = f"{home_team} vs {away_team}. {score}/5 — NO MATCH. {lines}"
-        reason = f"Safe Under 3.5 needs 5/5. {lines} -> NO MATCH."
-        picks.append({"key": "under_3_5", "label": "Total under 3.5", "field": "under_3_5",
+        reason = f"A {'STRONG' if a_strong else 'WEAK'} + B {'STRONG' if b_strong else 'WEAK'} + Joint {'STRONG' if joint_strong else 'WEAK'} — not all three agree, so NO PICK. Under 3.5 is never picked alone."
+        picks.append({"key": "no_pick", "label": "No pick — A / B / Joint did not all agree", "field": "no_pick",
                       "confidence": "", "a": None, "b": None, "league": None, "avg": None,
                       "decision": "SKIP", "reason": reason, "outcome": None, "tier": ""})
         main = None
+        log["Pick"] = "NO PICK"
+        story = f"{home_team} vs {away_team}. NO PICK. {a_line} | {b_line} | {j_line} | {reason}"
+    # ---- STEP 6: LOG ----
+    log_line = f"LOG | A: {log['A']} | B: {log['B']} | Joint: {log['Joint']} | Broad total lied? {log['Broad total lied?']} | Pick: {log['Pick']} | Result: (settle later)"
+    story = story + " | " + log_line
     decision = "BET" if main else "NO BET"
     return {"picks": picks, "agreement": {}, "decision": decision, "decision_reason": story, "main_pick": main,
             "survivors": [pp for pp in picks if pp["decision"] == "YES"],
             "derived": {pp["field"]: (True if pp["decision"] == "YES" else None) for pp in picks},
-            "is_proven_lock": bool(main is not None), "lock_label": ("SAFE UNDER 3.5 — 5/5" if main else None)}
+            "is_proven_lock": bool(main is not None), "lock_label": ("A + B + JOINT STRONG" if main else None),
+            "log": log}
 
 def _card_html(m, filt, settled=False):
     home = m.get("home_team") or "?"; away = m.get("away_team") or "?"
@@ -479,7 +708,7 @@ def _card_html(m, filt, settled=False):
     agree_txt = ""
     _is_lock = bool(filt.get("is_proven_lock"))
     _status = ("MAIN" if is_bet else "NO BET")
-    head = f"<div style='background:{bg};border:1px solid {color};border-radius:12px;padding:14px 16px'><div style='font-size:0.75rem;letter-spacing:0.08em;font-weight:700;color:{color}'>{dec} • UNDER 3.5 35/35 • UNDER 4.5 TESTING • {_status}</div><div style='font-size:1.25rem;font-weight:800;color:#f1f5f9;margin-top:4px'>{fixture}</div><div style='font-size:1.05rem;font-weight:700;color:#e2e8f0;margin-top:4px'>Main: {main_txt}</div><div style='font-size:0.88rem;color:#94a3b8;margin-top:2px'>{filt.get('decision_reason','')}</div></div>"
+    head = f"<div style='background:{bg};border:1px solid {color};border-radius:12px;padding:14px 16px'><div style='font-size:0.75rem;letter-spacing:0.08em;font-weight:700;color:{color}'>{dec} • A + B + JOINT • {_status}</div><div style='font-size:1.25rem;font-weight:800;color:#f1f5f9;margin-top:4px'>{fixture}</div><div style='font-size:1.05rem;font-weight:700;color:#e2e8f0;margin-top:4px'>Main: {main_txt}</div><div style='font-size:0.88rem;color:#94a3b8;margin-top:2px'>{filt.get('decision_reason','')}</div></div>"
     return f"<div class='match-card'>{head}<div style='margin-top:10px'>{''.join(lines)}</div><div style='font-size:0.78rem;color:#64748b;margin-top:8px'>Agreement: {agree_txt}</div></div>"
 
 def _filt_from_db_row(m):
@@ -587,15 +816,25 @@ def _perf_summary_html(settled):
 # ---------------- UI ----------------
 st.set_page_config(page_title="King — Agreement", layout="wide")
 st.markdown("<style>.match-card{background:#0f172a;border:1px solid #1e293b;border-radius:14px;padding:16px 18px;margin:10px 0}</style>", unsafe_allow_html=True)
-st.title("⚽ King — Safe Under 3.5")
-st.caption("Sporty Safe Under 3.5 only — 5 headings, 5/5 = PASS. If one fails, NO MATCH. Store: Supabase king_matches (SQLite fallback).")
+st.title("⚽ King — A + B + Joint")
+st.caption("A-support + B-support + Joint-support. All three STRONG = PICK. Broad total (Under 3.5) is never picked alone. Store: Supabase king_matches (SQLite fallback).")
 
 tab_new, tab_pending, tab_perf, tab_lab, tab_supabase = st.tabs(["➕ New Match", "⏳ Pending", "📊 Performance", "🧪 Lab", "🔌 Supabase"])
 with tab_new:
-    st.markdown("### Paste the Teams scoring vs league average block")
-    st.caption("Evaluating does NOT save. Nothing is saved until you press Save to Pending.")
-    raw_in = st.text_area("Input", height=380, label_visibility="collapsed", placeholder="Teams scoring vs league average")
-    if st.button("Run BEST", type="primary") and raw_in.strip():
+    st.markdown("### Upload SportyBet PDF")
+    st.caption("Upload the SportyBet PDF — the app parses it. Paste is only a fallback if you have no PDF.")
+    pdf_file = st.file_uploader("SportyBet PDF", type=["pdf"], label_visibility="collapsed", key="pdf_new")
+    pdf_text = ""
+    if pdf_file is not None:
+        pdf_text = extract_pdf_text(pdf_file.getvalue())
+        if pdf_text.strip():
+            st.caption(f"PDF read: {len(pdf_text):,} characters, {pdf_file.name}. Paste below is ignored.")
+        else:
+            st.warning("Could not read text from this PDF. Paste the page text below instead.")
+    raw_in = st.text_area("Input (fallback — paste SportyBet page text)", height=280, label_visibility="collapsed", placeholder="Paste SportyBet page text here only if you have no PDF")
+    run_text = (pdf_text.strip() if pdf_text.strip() else raw_in.strip())
+    if st.button("Run BEST", type="primary") and run_text:
+        raw_in = run_text
         facts = parse_filter_data(raw_in.strip()); filt = compute_agreement(facts)
         st.session_state["last_eval"] = {"facts": facts, "filt": filt, "raw": raw_in.strip(), "auto_saved_id": None, "auto_save_msg": ""}
         if filt.get("decision") == "BET":
@@ -652,7 +891,11 @@ with tab_perf:
             st.markdown(_card_html(m, filt, settled=True), unsafe_allow_html=True)
 with tab_lab:
     st.markdown("### Lab — test without saving")
-    text_in = st.text_area("Text dump", height=340, label_visibility="collapsed", key="lab_input")
+    lab_pdf = st.file_uploader("SportyBet PDF (Lab)", type=["pdf"], label_visibility="collapsed", key="pdf_lab")
+    lab_pdf_text = extract_pdf_text(lab_pdf.getvalue()) if lab_pdf is not None else ""
+    text_in = st.text_area("Text dump (fallback — paste if no PDF)", height=340, label_visibility="collapsed", key="lab_input")
+    if lab_pdf_text.strip():
+        text_in = lab_pdf_text
     if text_in.strip():
         facts = parse_filter_data(text_in.strip()); filt = compute_agreement(facts)
         tmp = {"home_team": facts.get("home_team"), "away_team": facts.get("away_team")}
