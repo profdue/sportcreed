@@ -784,7 +784,7 @@ def compute_agreement(facts: dict) -> dict:
         strong_side = "home" if a_state == "STRONG" else "away"
         if stronger_2p >= 51:
             branch = "BRANCH 2 — LEAN"
-            shape = f"Predicted shape: {stronger_name} 2-0 / 2-1. Second shape: {stronger_name} 1-0."
+            shape = f"{stronger_name} 2-0 / 2-1. Second shape: {stronger_name} 1-0."
             if strong_side == "home":
                 picks.append({"key": "home_over_1_5", "label": f"{home_team} Over 1.5 (to score 2+) — LEAN", "field": "home_over_1_5",
                               "confidence": f"{_fmt(stronger_2p)} — a coin flip that leans yes", "a": None, "b": None, "league": None, "avg": None,
@@ -828,7 +828,7 @@ def compute_agreement(facts: dict) -> dict:
     else:
         story = f"{home_team} vs {away_team}. {branch}. {a_line} | {b_line} | {j_line} | {lie_note} | {log_line}"
     decision = "BET" if main else "NO BET"
-    return {"picks": picks, "agreement": {}, "decision": decision, "decision_reason": story, "main_pick": main,
+    return {"picks": picks, "agreement": {"A": a_state, "B": b_state, "Joint": joint_state, "Lie 2?": ("Yes" if lie else "No"), "Branch": branch}, "decision": decision, "decision_reason": story, "main_pick": main,
             "survivors": [pp for pp in picks if pp["decision"] == "YES"],
             "derived": {pp["field"]: (True if pp["decision"] == "YES" else None) for pp in picks},
             "is_proven_lock": bool(main is not None and branch.startswith("BRANCH 1")),
@@ -845,12 +845,14 @@ def _card_html(m, filt, settled=False):
     color = "#22c55e" if is_bet else "#ef4444"
     bg = "#22c55e22" if is_bet else "#ef444422"
     main = filt.get("main_pick")
-    main_txt = f"{main['label']} {main.get('decision') or 'YES'}" if main else "No Main — NO BET"
+    _ml = main['label'] if main else ""
+    main_txt = (_ml if "LEAN" in _ml else f"{_ml} {main.get('decision') or 'YES'}") if main else "No Main — NO BET"
     lines = []
     for p in filt.get("picks") or []:
         is_main = bool(main and p["key"] == main["key"] and p["decision"] == main.get("decision"))
         _d = p["decision"]
-        badge = "MAIN" if is_main else ("YES" if _d == "YES" else ("LEAN" if _d in ("LEAN", "LEAN YES") else ("LEAN NO" if _d == "LEAN NO" else ("NO" if _d == "NO" else "—"))))
+        # Branch 2 pick labels already say LEAN — badge must say LEAN too, not "LEAN YES".
+        badge = "MAIN" if is_main else (("LEAN" if "LEAN" in p["label"] else "YES") if _d == "YES" else ("LEAN" if _d in ("LEAN", "LEAN YES") else ("LEAN NO" if _d == "LEAN NO" else ("NO" if _d == "NO" else "—"))))
         bcol = "#22c55e" if _d == "YES" else ("#f59e0b" if _d in ("LEAN", "LEAN YES", "LEAN NO") else ("#ef4444" if _d == "NO" else "#64748b"))
         _conf = p.get("confidence") or ""
         if _conf: badge = f"{badge} · {_conf}"
@@ -859,13 +861,20 @@ def _card_html(m, filt, settled=False):
             outcome = " ✅ WIN" if p.get("outcome") == 1 else " ❌ LOSS"
         lines.append(f"<div style='display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #1e293b'><span style='color:#e2e8f0'>{p['label']}</span><span style='color:{bcol};font-weight:700'>{badge}{outcome}</span></div><div style='font-size:0.82rem;color:#94a3b8;margin-bottom:4px'>{p.get('reason','')}</div>")
     agree = filt.get("agreement") or {}
-    agree_txt = ""
+    _log = filt.get("log") or {}
+    if _log:
+        agree_txt = f"A: {_log.get('A','-')} · B: {_log.get('B','-')} · Joint: {_log.get('Joint','-')} · Lie 2? {_log.get('Lie 2?','-')} · Branch: {_log.get('Branch','-')}"
+    elif agree:
+        agree_txt = " · ".join(f"{k}: {v}" for k, v in agree.items())
+    else:
+        agree_txt = ""
     _is_lock = bool(filt.get("is_proven_lock"))
     _status = ("MAIN" if is_bet else "NO BET")
     _branch = filt.get("branch") or filt.get("lock_label") or ""
     _branch_txt = f" • {_branch}" if _branch else ""
     head = f"<div style='background:{bg};border:1px solid {color};border-radius:12px;padding:14px 16px'><div style='font-size:0.75rem;letter-spacing:0.08em;font-weight:700;color:{color}'>{dec}{_branch_txt} • {_status}</div><div style='font-size:1.25rem;font-weight:800;color:#f1f5f9;margin-top:4px'>{fixture}</div><div style='font-size:1.05rem;font-weight:700;color:#e2e8f0;margin-top:4px'>Main: {main_txt}</div><div style='font-size:0.88rem;color:#94a3b8;margin-top:2px'>{filt.get('decision_reason','')}</div></div>"
-    return f"<div class='match-card'>{head}<div style='margin-top:10px'>{''.join(lines)}</div><div style='font-size:0.78rem;color:#64748b;margin-top:8px'>Agreement: {agree_txt}</div></div>"
+    _agree_line = f"<div style='font-size:0.78rem;color:#64748b;margin-top:8px'>Agreement: {agree_txt}</div>" if agree_txt else ""
+    return f"<div class='match-card'>{head}<div style='margin-top:10px'>{''.join(lines)}</div>{_agree_line}</div>"
 
 def _filt_from_db_row(m):
     picks = []
