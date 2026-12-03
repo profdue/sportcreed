@@ -1,28 +1,38 @@
 
 """
-king.py — A-SUPPORT / B-SUPPORT / JOINT-SUPPORT / BROAD-TOTAL LIE CHECK / PICK.
+king.py — A-SUPPORT / B-SUPPORT / JOINT-SUPPORT (SPLIT) / LIE 2 / PICK. v2.
 
-Rule 0: Never average A and B. A is one team, B is the other. Check A separately,
-check B separately, then check what joins them.
-Every market is normalized first: Implied = 1 / odd, Normalized = Implied / Sum of
-all outcomes in that market. Raw implied is never used. Highest implied is never a pick.
+Rule 0: Never average A and B. Check A separately, B separately, then what joins them.
+Normalize every market first: Implied = 1 / odd, Normalized = Implied / Sum(all outcomes).
+Raw implied is never used. Highest implied is never a pick. 1.03s are just
+"extreme thing will not happen."
 
-STEP 1 A-SUPPORT (Home alone): A Over 0.5, A Over 1.5, A Over 2.5, A Exact Goals 0/1/2,
-  Opponent Clean Sheet No, A Half Over 0.5 (esp. 2nd half).
-  A STRONG = Over 0.5 norm > 50 AND Exact 1 > Exact 0 AND Clean Sheet No norm > 50
-  AND support in a half (1st or 2nd Half Over 0.5 norm > 50).
-STEP 2 B-SUPPORT (Away alone): same 4 conditions for B.
-STEP 3 JOINT: Teams To Score Both shortest, GG Yes norm > 50, 2-in-a-row Yes norm > 50,
-  Total Over 1.5 norm > 50, 1st Half Over 0.5 norm > 50 AND 2nd Half Over 0.5 norm > 50.
-  (Any Team to lead by 2 is shown as evidence, not part of the STRONG gate.)
-STEP 4 BROAD-TOTAL LIE CHECK: if A STRONG + B STRONG + JOINT STRONG, Under 3.5 is lying
-  even if priced at 71% — it wins mostly on outcomes where A and B do NOT score.
-  Under 3.5 is NEVER picked when it disagrees with A + B + Joint.
-STEP 5 PICK, only if all three agree, most specific first:
-  1. Stronger side to score 2+ (higher Over 1.5 norm), 2. BTTS / GG Yes,
-  3. Stronger side to win, 4. Over 2.5 if Total Over 2.5 norm > 50.
-  NEVER: Under 3.5 alone, Highest implied, 1X2 alone.
-STEP 6 LOG: A? B? Joint? Broad total lied? Pick? Result? — logged in the story + saved row.
+STEP 1/2 A-SUPPORT / B-SUPPORT: Over 0.5, Over 1.5, Over 2.5, Exact 0/1/2/3+,
+  Opponent Clean Sheet No, Half Over 0.5 (esp. 2nd half).
+  STRONG: Over 0.5 high, Exact 1 > 0, Clean Sheet No high, half support.
+  CAPPED: Over 0.5 okay, Exact 0 = Exact 1, Over 1.5 low. Scores 0 or 1. Not weak, not strong.
+  WEAK: Over 0.5 low, Exact 0 shortest, Clean Sheet Yes favourite.
+  Winner side = whoever is stronger on 2+ / 3+. Never from 1X2 alone.
+
+STEP 3 JOINT, THEN SPLIT (mandatory): Teams To Score, GG/NG, 2-in-a-row, Lead by 2,
+  Total Over 0.5/1.5/2.5, halves. Then split 2-in-a-row and Lead by 2 by side, and check
+  Only Home / Only Away. Joint STRONG only if Both/GG high AND split survives AND
+  alone-to-nil outcomes are low. Looks strong but fails split = MIXED.
+  Goal Range supports the TOTAL only. Never shape evidence.
+
+STEP 4 LIE 2: fires ONLY if A STRONG + B STRONG + JOINT STRONG and broad total
+  (Under 3.5) disagrees with them. If not all three say score, do NOT call it a lie.
+
+STEP 5 PICK with strength label:
+  BRANCH 1 LOCK: A STRONG + B STRONG + JOINT STRONG. Picks: stronger 2+, BTTS/GG,
+    stronger to win, Over 2.5 if Joint supports.
+  BRANCH 2 LEAN: one side STRONG + other CAPPED/WEAK + JOINT MIXED. Picks: strong side
+    Over 1.5, strong side to win, total as LEAN. Log it, watch it, do NOT bet like a lock.
+  NO BET: strongest pick under 51%, or A and B both weak/capped, or Joint fails and A fails.
+  Never: Under 3.5 alone, highest implied, 1X2 alone, GG/Both in Branch 2.
+  Language: 51.2% is "a coin flip that leans yes." 57%+ is "strong."
+
+STEP 6 LOG: shape, not just win/loss. Branch, predicted shape, actual, what held / failed.
 Input: SportyBet PDF upload (paste is fallback). Design / card / tabs unchanged.
 """
 import sqlite3
@@ -465,10 +475,20 @@ def parse_filter_data(raw: str) -> dict:
         if "Yes" in pairs and "No" in pairs:
             gg_yes, gg_no = pairs["Yes"], pairs["No"]; break
 
-    # ---- Any Team To Score 2 or More Goals in a Row ----
+    # ---- Any Team To Score 2 or More Goals in a Row (+ side split) ----
     row2_yes, row2_no = _yes_no("Any Team To Score 2 or More Goals in a Row")
-    # ---- Any Team to lead by 2 Goals at any time (evidence, not part of STRONG gate) ----
+    home_row2_yes, home_row2_no = _yes_no("Home Team To Score 2 or More Goals in a Row")
+    away_row2_yes, away_row2_no = _yes_no("Away Team To Score 2 or More Goals in a Row")
+    # ---- Any Team to lead by 2 Goals at any time (+ side split) ----
     lead2_yes, lead2_no = _yes_no("Any Team to lead by 2 Goals at any time")
+    home_lead2_yes, home_lead2_no = _yes_no("Home Team to lead by 2 Goals at any time")
+    away_lead2_yes, away_lead2_no = _yes_no("Away Team to lead by 2 Goals at any time")
+
+    # ---- Goal Range: TOTAL only, never shape evidence ----
+    goal_range = {}
+    m = re.search(r"Goal Range", text, flags=re.I)
+    if m:
+        goal_range = _pair_block(text[m.end(): m.end()+200], ["0-1", "2-3", "4-6", "7+"])
 
     # ---- Total Over/Under standalone ----
     total_ou = {}
@@ -488,7 +508,12 @@ def parse_filter_data(raw: str) -> dict:
         "teams_to_score": teams_to_score,
         "gg": {"Yes": gg_yes, "No": gg_no},
         "row2": {"Yes": row2_yes, "No": row2_no},
+        "home_row2": {"Yes": home_row2_yes, "No": home_row2_no},
+        "away_row2": {"Yes": away_row2_yes, "No": away_row2_no},
         "lead2": {"Yes": lead2_yes, "No": lead2_no},
+        "home_lead2": {"Yes": home_lead2_yes, "No": home_lead2_no},
+        "away_lead2": {"Yes": away_lead2_yes, "No": away_lead2_no},
+        "goal_range": goal_range,
         "total_ou": total_ou,
     }
     # Warnings for anything missing
@@ -502,6 +527,10 @@ def parse_filter_data(raw: str) -> dict:
     if not teams_to_score: warnings.append("teams_to_score")
     if gg_yes is None: warnings.append("gg")
     if row2_yes is None: warnings.append("row2")
+    if home_row2_yes is None: warnings.append("home_row2")
+    if away_row2_yes is None: warnings.append("away_row2")
+    if home_lead2_yes is None: warnings.append("home_lead2")
+    if away_lead2_yes is None: warnings.append("away_lead2")
     if not total_ou.get("1.5"): warnings.append("total_over15")
     return {"sections": sections, "home_team": home_team, "away_team": away_team, "warnings": warnings}
 
@@ -537,33 +566,49 @@ def _norm2(over_odd, under_odd):
     if s <= 0: return None, None
     return round(io / s * 100.0, 1), round(iu / s * 100.0, 1)
 
+def _side_state(o05, exact, cs_no, h1, h2):
+    """STRONG / CAPPED / WEAK for one side. o05/h1/h2 are (over_norm, under_norm).
+    exact is normalized Exact dict. cs_no is opponent Clean Sheet No norm.
+    Order matters: STRONG first, then CAPPED (Exact 0 = Exact 1 + Over 1.5 low),
+    else WEAK. A side that fails STRONG only on half support is WEAK, not capped."""
+    o05n = o05[0] if o05 else None
+    e0, e1 = exact.get("0"), exact.get("1")
+    half = bool((h1 and h1[0] is not None and h1[0] > 50) or (h2 and h2[0] is not None and h2[0] > 50))
+    if (o05n is not None and o05n > 50 and e0 is not None and e1 is not None and e1 > e0
+            and cs_no is not None and cs_no > 50 and half):
+        return "STRONG"
+    # CAPPED: scores, but only 0 or 1. Exact 0 = Exact 1 (tie to 0.1) + Over 1.5 low.
+    if (o05n is not None and o05n >= 50 and e0 is not None and e1 is not None and abs(e1 - e0) < 0.15):
+        return "CAPPED"
+    return "WEAK"
+
 def compute_agreement(facts: dict) -> dict:
-    """A-SUPPORT / B-SUPPORT / JOINT / LIE CHECK / PICK / LOG. No averaging, no highest implied."""
+    """v2: A / B (STRONG / CAPPED / WEAK) / JOINT + SPLIT / LIE 2 / BRANCH PICK / LOG."""
     secs = facts.get("sections", {}) or {}
     home_team = facts.get("home_team") or "Home"
     away_team = facts.get("away_team") or "Away"
 
-    # ---- STEP 1: A-SUPPORT (Home alone) ----
+    def _fmt(v): return f"{v}%" if v is not None else "-"
+    def _lang(v):
+        if v is None: return "-"
+        if v >= 57: return f"{v}% — strong"
+        if v >= 51: return f"{v}% — a coin flip that leans yes"
+        return f"{v}% — leans no"
+
+    # ---- STEP 1: A-SUPPORT ----
     home_ou = secs.get("home_ou") or {}
     a_o05 = _norm2((home_ou.get("0.5") or {}).get("Over"), (home_ou.get("0.5") or {}).get("Under"))
     a_o15 = _norm2((home_ou.get("1.5") or {}).get("Over"), (home_ou.get("1.5") or {}).get("Under"))
     a_o25 = _norm2((home_ou.get("2.5") or {}).get("Over"), (home_ou.get("2.5") or {}).get("Under"))
     a_exact = _norm((secs.get("exact") or {}).get("home") or {})
-    # Opponent Clean Sheet No = Away Team Clean Sheet No (does B keep A out?)
     away_cs = secs.get("away_cs") or {}
     a_cs_no = _norm2(away_cs.get("Yes"), away_cs.get("No"))[1]
     half_team = secs.get("half_team") or {}
     a_h1 = _norm2((half_team.get("home_1st") or {}).get("Over"), (half_team.get("home_1st") or {}).get("Under"))
     a_h2 = _norm2((half_team.get("home_2nd") or {}).get("Over"), (half_team.get("home_2nd") or {}).get("Under"))
-    a_checks = {
-        "Over 0.5 norm > 50": bool(a_o05[0] is not None and a_o05[0] > 50),
-        "Exact 1 > Exact 0": bool(a_exact.get("1") is not None and a_exact.get("0") is not None and a_exact["1"] > a_exact["0"]),
-        "Clean Sheet No norm > 50": bool(a_cs_no is not None and a_cs_no > 50),
-        "Half support (1st or 2nd Half Over 0.5 norm > 50)": bool((a_h1[0] is not None and a_h1[0] > 50) or (a_h2[0] is not None and a_h2[0] > 50)),
-    }
-    a_strong = all(a_checks.values())
+    a_state = _side_state(a_o05, a_exact, a_cs_no, a_h1, a_h2)
 
-    # ---- STEP 2: B-SUPPORT (Away alone) — same 4, never mixed with A ----
+    # ---- STEP 2: B-SUPPORT — same 6, never mixed with A ----
     away_ou = secs.get("away_ou") or {}
     b_o05 = _norm2((away_ou.get("0.5") or {}).get("Over"), (away_ou.get("0.5") or {}).get("Under"))
     b_o15 = _norm2((away_ou.get("1.5") or {}).get("Over"), (away_ou.get("1.5") or {}).get("Under"))
@@ -573,23 +618,32 @@ def compute_agreement(facts: dict) -> dict:
     b_cs_no = _norm2(home_cs.get("Yes"), home_cs.get("No"))[1]
     b_h1 = _norm2((half_team.get("away_1st") or {}).get("Over"), (half_team.get("away_1st") or {}).get("Under"))
     b_h2 = _norm2((half_team.get("away_2nd") or {}).get("Over"), (half_team.get("away_2nd") or {}).get("Under"))
-    b_checks = {
-        "Over 0.5 norm > 50": bool(b_o05[0] is not None and b_o05[0] > 50),
-        "Exact 1 > Exact 0": bool(b_exact.get("1") is not None and b_exact.get("0") is not None and b_exact["1"] > b_exact["0"]),
-        "Clean Sheet No norm > 50": bool(b_cs_no is not None and b_cs_no > 50),
-        "Half support (1st or 2nd Half Over 0.5 norm > 50)": bool((b_h1[0] is not None and b_h1[0] > 50) or (b_h2[0] is not None and b_h2[0] > 50)),
-    }
-    b_strong = all(b_checks.values())
+    b_state = _side_state(b_o05, b_exact, b_cs_no, b_h1, b_h2)
 
-    # ---- STEP 3: JOINT ----
+    # ---- STEP 3: JOINT, THEN SPLIT (mandatory) ----
     tts = _norm(secs.get("teams_to_score") or {})
-    both_shortest = bool(tts and tts.get("Both teams") is not None and tts["Both teams"] == max(tts.values()))
+    both = tts.get("Both teams")
+    both_shortest = bool(tts and both is not None and both == max(tts.values()))
+    only_home = tts.get("Only Home"); only_away = tts.get("Only Away")
     gg = secs.get("gg") or {}
     gg_yes = _norm2(gg.get("Yes"), gg.get("No"))[0]
     row2 = secs.get("row2") or {}
     row2_yes = _norm2(row2.get("Yes"), row2.get("No"))[0]
     lead2 = secs.get("lead2") or {}
     lead2_yes = _norm2(lead2.get("Yes"), lead2.get("No"))[0]
+    # Split by side: who is actually driving Joint?
+    h_row2 = _norm2((secs.get("home_row2") or {}).get("Yes"), (secs.get("home_row2") or {}).get("No"))[0]
+    a_row2 = _norm2((secs.get("away_row2") or {}).get("Yes"), (secs.get("away_row2") or {}).get("No"))[0]
+    h_lead2 = _norm2((secs.get("home_lead2") or {}).get("Yes"), (secs.get("home_lead2") or {}).get("No"))[0]
+    a_lead2 = _norm2((secs.get("away_lead2") or {}).get("Yes"), (secs.get("away_lead2") or {}).get("No"))[0]
+    def _split_survives(x, y):
+        # Both sides contribute: weaker side at least half the stronger side.
+        if x is None or y is None: return False
+        return min(x, y) >= 0.5 * max(x, y)
+    split_row2 = _split_survives(h_row2, a_row2)
+    split_lead2 = _split_survives(h_lead2, a_lead2)
+    split_ok = split_row2 and split_lead2
+    alone_low = bool(only_home is not None and only_home <= 20 and only_away is not None and only_away <= 20)
     total_ou = secs.get("total_ou") or {}
     tot_o05 = _norm2((total_ou.get("0.5") or {}).get("Over"), (total_ou.get("0.5") or {}).get("Under"))
     tot_o15 = _norm2((total_ou.get("1.5") or {}).get("Over"), (total_ou.get("1.5") or {}).get("Under"))
@@ -598,59 +652,75 @@ def compute_agreement(facts: dict) -> dict:
     half_total = secs.get("half_total") or {}
     ht1 = _norm2((half_total.get("1st") or {}).get("Over"), (half_total.get("1st") or {}).get("Under"))
     ht2 = _norm2((half_total.get("2nd") or {}).get("Over"), (half_total.get("2nd") or {}).get("Under"))
-    j_checks = {
-        "Both shortest in Teams To Score": both_shortest,
-        "GG Yes norm > 50": bool(gg_yes is not None and gg_yes > 50),
-        "2-in-a-row Yes norm > 50": bool(row2_yes is not None and row2_yes > 50),
-        "Total Over 1.5 norm > 50": bool(tot_o15[0] is not None and tot_o15[0] > 50),
-        "Halves: 1st + 2nd Half Over 0.5 norm > 50": bool(ht1[0] is not None and ht1[0] > 50 and ht2[0] is not None and ht2[0] > 50),
-    }
-    joint_strong = all(j_checks.values())
+    halves_ok = bool(ht1[0] is not None and ht1[0] > 50 and ht2[0] is not None and ht2[0] > 50)
+    # Pre-split look: Both shortest + GG > 50 + 2-in-a-row > 50 + Over 1.5 > 50 + halves.
+    pre_split = bool(both_shortest and gg_yes is not None and gg_yes > 50
+                      and row2_yes is not None and row2_yes > 50
+                      and tot_o15[0] is not None and tot_o15[0] > 50 and halves_ok)
+    joint_strong = bool(pre_split and both is not None and both >= 55 and gg_yes >= 55
+                        and split_ok and alone_low)
+    if joint_strong: joint_state = "STRONG"
+    elif pre_split: joint_state = "MIXED"  # looked strong, failed the split
+    else: joint_state = "WEAK"
+    # Goal Range: total only. Shortest line reported, never used as shape.
+    gr = _norm(secs.get("goal_range") or {})
+    # Shortest = HIGHEST normalized % (lowest odds). min() would pick the longest odds.
+    gr_shortest = max(gr, key=lambda k: gr[k]) if gr else None
+    gr_line = f"Goal Range: shortest {gr_shortest} ({_fmt(gr.get(gr_shortest))}) — total only, NOT shape." if gr_shortest else "Goal Range: not found."
 
-    # ---- STEP 4: BROAD-TOTAL LIE CHECK ----
-    # Under 3.5 wins on 0-0, 1-0, 0-1, 2-0, 0-2, 1-1, 2-1, 1-2 — half of those are games
-    # where at least one side blanks, contradicting A + B + Joint. If A + B + Joint all say
-    # "score", Under 3.5 is lying even if priced at 71%. It is NEVER picked on disagreement.
-    u35_norm = tot_u35[1]  # normalized Under 3.5
-    lie = bool(a_strong and b_strong and joint_strong)
-    lie_note = ""
-    if lie:
-        lie_note = f"Broad total LIED: Under 3.5 norm {u35_norm}% looks safe, but A + B + Joint all say score — Under 3.5 wins mostly on outcomes where a side blanks. Never pick it here."
+    # ---- STEP 4: LIE 2 — ONLY if A STRONG + B STRONG + JOINT STRONG ----
+    u35_norm = tot_u35[1]
+    lie = bool(a_state == "STRONG" and b_state == "STRONG" and joint_state == "STRONG"
+               and u35_norm is not None and u35_norm > 50)
+    if a_state == "STRONG" and b_state == "STRONG" and joint_state == "STRONG":
+        lie_note = (f"Lie 2 FIRED: Under 3.5 norm {_fmt(u35_norm)} disagrees with A + B + Joint — lazy pick, never take it."
+                    if lie else f"Under 3.5 norm {_fmt(u35_norm)} does not disagree enough to call a lie.")
+    else:
+        lie_note = "Lie 2 does NOT fire: A + B + Joint do not all say score. No lie."
 
-    # ---- STEP 5: PICK, only if all three agree ----
-    def _fmt(v): return f"{v}%" if v is not None else "-"
-    a_line = f"A {home_team}: Over 0.5 {_fmt(a_o05[0])}, Over 1.5 (2+) {_fmt(a_o15[0])}, Over 2.5 (3+) {_fmt(a_o25[0])}, Exact 0 {_fmt(a_exact.get('0'))} / 1 {_fmt(a_exact.get('1'))} / 2 {_fmt(a_exact.get('2'))}, Opp Clean Sheet No {_fmt(a_cs_no)}, Half Over 0.5 1st {_fmt(a_h1[0])} / 2nd {_fmt(a_h2[0])} -> {'STRONG' if a_strong else 'WEAK'}"
-    b_line = f"B {away_team}: Over 0.5 {_fmt(b_o05[0])}, Over 1.5 (2+) {_fmt(b_o15[0])}, Over 2.5 (3+) {_fmt(b_o25[0])}, Exact 0 {_fmt(b_exact.get('0'))} / 1 {_fmt(b_exact.get('1'))} / 2 {_fmt(b_exact.get('2'))}, Opp Clean Sheet No {_fmt(b_cs_no)}, Half Over 0.5 1st {_fmt(b_h1[0])} / 2nd {_fmt(b_h2[0])} -> {'STRONG' if b_strong else 'WEAK'}"
-    j_line = f"Joint: Both {_fmt(tts.get('Both teams'))} (shortest: {'yes' if both_shortest else 'no'}), GG Yes {_fmt(gg_yes)}, 2-in-a-row Yes {_fmt(row2_yes)}, Lead-by-2 Yes {_fmt(lead2_yes)} (evidence), Total Over 0.5 {_fmt(tot_o05[0])} / Over 1.5 {_fmt(tot_o15[0])} / Over 2.5 {_fmt(tot_o25[0])}, Halves Over 0.5 1st {_fmt(ht1[0])} / 2nd {_fmt(ht2[0])} -> {'STRONG' if joint_strong else 'WEAK'}"
+    # ---- STEP 5: PICK with strength label ----
+    a2, b2 = (a_o15[0] or 0), (b_o15[0] or 0)
+    a3, b3 = (a_o25[0] or 0), (b_o25[0] or 0)
+    stronger = "home" if (a2, a3) >= (b2, b3) else "away"
+    stronger_name = home_team if stronger == "home" else away_team
+    stronger_2p = a2 if stronger == "home" else b2
+    weaker_name = away_team if stronger == "home" else home_team
+
+    a_line = (f"A {home_team} [{a_state}]: Over 0.5 {_lang(a_o05[0])}, 2+ {_lang(a_o15[0])}, 3+ {_lang(a_o25[0])}, "
+              f"Exact 0 {_fmt(a_exact.get('0'))} / 1 {_fmt(a_exact.get('1'))} / 2 {_fmt(a_exact.get('2'))}, "
+              f"Opp Clean Sheet No {_lang(a_cs_no)}, Half Over 0.5 1st {_fmt(a_h1[0])} / 2nd {_fmt(a_h2[0])}")
+    b_line = (f"B {away_team} [{b_state}]: Over 0.5 {_lang(b_o05[0])}, 2+ {_lang(b_o15[0])}, 3+ {_lang(b_o25[0])}, "
+              f"Exact 0 {_fmt(b_exact.get('0'))} / 1 {_fmt(b_exact.get('1'))} / 2 {_fmt(b_exact.get('2'))}, "
+              f"Opp Clean Sheet No {_lang(b_cs_no)}, Half Over 0.5 1st {_fmt(b_h1[0])} / 2nd {_fmt(b_h2[0])}")
+    j_line = (f"Joint [{joint_state}]: Both {_fmt(both)} (shortest: {'yes' if both_shortest else 'no'}), Only Home {_fmt(only_home)} / Only Away {_fmt(only_away)}, "
+              f"GG Yes {_lang(gg_yes)}, 2-in-a-row Yes {_lang(row2_yes)} (split: Home {_fmt(h_row2)} vs Away {_fmt(a_row2)}), "
+              f"Lead-by-2 Yes {_lang(lead2_yes)} (split: Home {_fmt(h_lead2)} vs Away {_fmt(a_lead2)}), "
+              f"Total Over 0.5 {_fmt(tot_o05[0])} / Over 1.5 {_lang(tot_o15[0])} / Over 2.5 {_lang(tot_o25[0])}, "
+              f"Halves Over 0.5 1st {_fmt(ht1[0])} / 2nd {_fmt(ht2[0])}. {gr_line}")
 
     picks = []
-    log = {"A": "STRONG" if a_strong else "WEAK", "B": "STRONG" if b_strong else "WEAK",
-           "Joint": "STRONG" if joint_strong else "WEAK", "Broad total lied?": "Yes" if lie else "No",
-           "Pick": "", "Result": ""}
-    if a_strong and b_strong and joint_strong:
-        # Stronger side = higher Over 1.5 (2+) norm; tiebreak Over 2.5 (3+) norm.
-        a2, b2 = (a_o15[0] or 0), (b_o15[0] or 0)
-        a3, b3 = (a_o25[0] or 0), (b_o25[0] or 0)
-        stronger = "home" if (a2, a3) >= (b2, b3) else "away"
-        stronger_name = home_team if stronger == "home" else away_team
-        stronger_2p = a2 if stronger == "home" else b2
+    branch = "NO BET"
+    shape = ""
+    if a_state == "STRONG" and b_state == "STRONG" and joint_state == "STRONG":
+        branch = "BRANCH 1 — LOCK"
+        shape = f"Both score, total 2-3. Shape: {stronger_name} 2+ and {weaker_name} scores."
         if stronger == "home":
             picks.append({"key": "home_over_1_5", "label": f"{home_team} to score 2+", "field": "home_over_1_5",
-                          "confidence": f"Stronger 2+ {_fmt(stronger_2p)}", "a": None, "b": None, "league": None, "avg": None,
+                          "confidence": f"Stronger 2+ {_fmt(stronger_2p)} — strong", "a": None, "b": None, "league": None, "avg": None,
                           "decision": "YES", "reason": f"Stronger side on 2+: {home_team} Over 1.5 norm {stronger_2p}% vs {away_team} {b2}%.", "outcome": None, "tier": "PICK 1"})
             picks.append({"key": "btts", "label": "Both Teams To Score / GG Yes", "field": "btts",
-                          "confidence": f"GG Yes {_fmt(gg_yes)}", "a": None, "b": None, "league": None, "avg": None,
-                          "decision": "YES", "reason": f"Joint STRONG: Both shortest { _fmt(tts.get('Both teams'))}, GG Yes {_fmt(gg_yes)}.", "outcome": None, "tier": "PICK 2"})
+                          "confidence": f"GG Yes {_fmt(gg_yes)} — strong", "a": None, "b": None, "league": None, "avg": None,
+                          "decision": "YES", "reason": f"Joint STRONG: Both {_fmt(both)}, GG Yes {_fmt(gg_yes)}, split survives.", "outcome": None, "tier": "PICK 2"})
             picks.append({"key": "1x", "label": f"{home_team} to win", "field": "1x",
                           "confidence": "Stronger side", "a": None, "b": None, "league": None, "avg": None,
                           "decision": "YES", "reason": f"Stronger side on 2+/3+ is {home_team}, so {home_team} to win.", "outcome": None, "tier": "PICK 3"})
         else:
             picks.append({"key": "away_over_1_5", "label": f"{away_team} to score 2+", "field": "away_over_1_5",
-                          "confidence": f"Stronger 2+ {_fmt(stronger_2p)}", "a": None, "b": None, "league": None, "avg": None,
+                          "confidence": f"Stronger 2+ {_fmt(stronger_2p)} — strong", "a": None, "b": None, "league": None, "avg": None,
                           "decision": "YES", "reason": f"Stronger side on 2+: {away_team} Over 1.5 norm {stronger_2p}% vs {home_team} {a2}%.", "outcome": None, "tier": "PICK 1"})
             picks.append({"key": "btts", "label": "Both Teams To Score / GG Yes", "field": "btts",
-                          "confidence": f"GG Yes {_fmt(gg_yes)}", "a": None, "b": None, "league": None, "avg": None,
-                          "decision": "YES", "reason": f"Joint STRONG: Both shortest {_fmt(tts.get('Both teams'))}, GG Yes {_fmt(gg_yes)}.", "outcome": None, "tier": "PICK 2"})
+                          "confidence": f"GG Yes {_fmt(gg_yes)} — strong", "a": None, "b": None, "league": None, "avg": None,
+                          "decision": "YES", "reason": f"Joint STRONG: Both {_fmt(both)}, GG Yes {_fmt(gg_yes)}, split survives.", "outcome": None, "tier": "PICK 2"})
             picks.append({"key": "x2", "label": f"{away_team} to win", "field": "x2",
                           "confidence": "Stronger side", "a": None, "b": None, "league": None, "avg": None,
                           "decision": "YES", "reason": f"Stronger side on 2+/3+ is {away_team}, so {away_team} to win.", "outcome": None, "tier": "PICK 3"})
@@ -659,26 +729,60 @@ def compute_agreement(facts: dict) -> dict:
                           "confidence": f"Over 2.5 norm {_fmt(tot_o25[0])}", "a": None, "b": None, "league": None, "avg": None,
                           "decision": "YES", "reason": f"Joint supports it: Total Over 2.5 norm {_fmt(tot_o25[0])}.", "outcome": None, "tier": "PICK 4"})
         main = picks[0]
-        pick_txt = " + ".join(p["label"] for p in picks)
-        log["Pick"] = pick_txt
-        story = f"{home_team} vs {away_team}. A STRONG + B STRONG + JOINT STRONG = PICK. {a_line} | {b_line} | {j_line} | {lie_note} | PICK: {pick_txt}"
+    elif ((a_state == "STRONG" and b_state in ("CAPPED", "WEAK")) or (b_state == "STRONG" and a_state in ("CAPPED", "WEAK"))) and joint_state == "MIXED":
+        # BRANCH 2 — LEAN. Strong side = the STRONG one. Strongest pick must be >= 51%.
+        strong_side = "home" if a_state == "STRONG" else "away"
+        if stronger_2p >= 51:
+            branch = "BRANCH 2 — LEAN"
+            shape = f"Predicted shape: {stronger_name} 2-0 / 2-1. Second shape: {stronger_name} 1-0."
+            if strong_side == "home":
+                picks.append({"key": "home_over_1_5", "label": f"{home_team} Over 1.5 (to score 2+) — LEAN", "field": "home_over_1_5",
+                              "confidence": f"{_fmt(stronger_2p)} — a coin flip that leans yes", "a": None, "b": None, "league": None, "avg": None,
+                              "decision": "YES", "reason": f"LEAN, not a lock: {home_team} Over 1.5 norm {stronger_2p}% (51-56% band). B capped/weak, Joint mixed.", "outcome": None, "tier": "PICK 1 — LEAN"})
+                picks.append({"key": "1x", "label": f"{home_team} to win — LEAN", "field": "1x",
+                              "confidence": "Stronger side", "a": None, "b": None, "league": None, "avg": None,
+                              "decision": "YES", "reason": f"Stronger side on 2+/3+ is {home_team}, so {home_team} to win. LEAN.", "outcome": None, "tier": "PICK 2 — LEAN"})
+            else:
+                picks.append({"key": "away_over_1_5", "label": f"{away_team} Over 1.5 (to score 2+) — LEAN", "field": "away_over_1_5",
+                              "confidence": f"{_fmt(stronger_2p)} — a coin flip that leans yes", "a": None, "b": None, "league": None, "avg": None,
+                              "decision": "YES", "reason": f"LEAN, not a lock: {away_team} Over 1.5 norm {stronger_2p}% (51-56% band). A capped/weak, Joint mixed.", "outcome": None, "tier": "PICK 1 — LEAN"})
+                picks.append({"key": "x2", "label": f"{away_team} to win — LEAN", "field": "x2",
+                              "confidence": "Stronger side", "a": None, "b": None, "league": None, "avg": None,
+                              "decision": "YES", "reason": f"Stronger side on 2+/3+ is {away_team}, so {away_team} to win. LEAN.", "outcome": None, "tier": "PICK 2 — LEAN"})
+            if tot_o25[0] is not None and tot_o25[0] >= 51:
+                picks.append({"key": "over_2_5", "label": "Total Over 2.5 — LEAN only", "field": "over_2_5",
+                              "confidence": f"Over 2.5 norm {_fmt(tot_o25[0])} — a coin flip that leans yes", "a": None, "b": None, "league": None, "avg": None,
+                              "decision": "LEAN", "reason": f"Total as a lean, not a lock: Over 2.5 norm {_fmt(tot_o25[0])}.", "outcome": None, "tier": "PICK 3 — LEAN"})
+            main = picks[0]
+        else:
+            branch = "NO BET"
+            picks.append({"key": "no_pick", "label": "No pick — strongest pick under 51%", "field": "no_pick",
+                          "confidence": "", "a": None, "b": None, "league": None, "avg": None,
+                          "decision": "SKIP", "reason": f"Branch 2 shape, but strong side 2+ is {_fmt(stronger_2p)} — under 51%. No pick.", "outcome": None, "tier": ""})
+            main = None
     else:
-        reason = f"A {'STRONG' if a_strong else 'WEAK'} + B {'STRONG' if b_strong else 'WEAK'} + Joint {'STRONG' if joint_strong else 'WEAK'} — not all three agree, so NO PICK. Under 3.5 is never picked alone."
-        picks.append({"key": "no_pick", "label": "No pick — A / B / Joint did not all agree", "field": "no_pick",
+        branch = "NO BET"
+        reason = f"A {a_state} + B {b_state} + Joint {joint_state} — no branch fires. Strongest pick {_fmt(stronger_2p)}. No pick."
+        picks.append({"key": "no_pick", "label": "No pick — no branch fires", "field": "no_pick",
                       "confidence": "", "a": None, "b": None, "league": None, "avg": None,
                       "decision": "SKIP", "reason": reason, "outcome": None, "tier": ""})
         main = None
-        log["Pick"] = "NO PICK"
-        story = f"{home_team} vs {away_team}. NO PICK. {a_line} | {b_line} | {j_line} | {reason}"
-    # ---- STEP 6: LOG ----
-    log_line = f"LOG | A: {log['A']} | B: {log['B']} | Joint: {log['Joint']} | Broad total lied? {log['Broad total lied?']} | Pick: {log['Pick']} | Result: (settle later)"
-    story = story + " | " + log_line
+    # ---- STEP 6: LOG — shape, not just win/loss ----
+    pick_txt = " + ".join(p["label"] for p in picks) if main else "NO PICK"
+    log = {"A": a_state, "B": b_state, "Joint": joint_state, "Lie 2?": "Yes" if lie else "No",
+           "Branch": branch, "Predicted shape": shape or "—", "Pick": pick_txt, "Result": ""}
+    log_line = (f"LOG | A: {a_state} | B: {b_state} | Joint: {joint_state} | Lie 2? {'Yes' if lie else 'No'} | "
+                f"Branch: {branch} | Predicted shape: {shape or '—'} | Pick: {pick_txt} | Result: (settle later)")
+    if main:
+        story = f"{home_team} vs {away_team}. {branch}. {a_line} | {b_line} | {j_line} | {lie_note} | PICK: {pick_txt} | {log_line}"
+    else:
+        story = f"{home_team} vs {away_team}. {branch}. {a_line} | {b_line} | {j_line} | {lie_note} | {log_line}"
     decision = "BET" if main else "NO BET"
     return {"picks": picks, "agreement": {}, "decision": decision, "decision_reason": story, "main_pick": main,
             "survivors": [pp for pp in picks if pp["decision"] == "YES"],
             "derived": {pp["field"]: (True if pp["decision"] == "YES" else None) for pp in picks},
-            "is_proven_lock": bool(main is not None), "lock_label": ("A + B + JOINT STRONG" if main else None),
-            "log": log}
+            "is_proven_lock": bool(main is not None and branch.startswith("BRANCH 1")),
+            "lock_label": (branch if main else None), "branch": branch, "log": log}
 
 def _card_html(m, filt, settled=False):
     home = m.get("home_team") or "?"; away = m.get("away_team") or "?"
@@ -708,7 +812,9 @@ def _card_html(m, filt, settled=False):
     agree_txt = ""
     _is_lock = bool(filt.get("is_proven_lock"))
     _status = ("MAIN" if is_bet else "NO BET")
-    head = f"<div style='background:{bg};border:1px solid {color};border-radius:12px;padding:14px 16px'><div style='font-size:0.75rem;letter-spacing:0.08em;font-weight:700;color:{color}'>{dec} • A + B + JOINT • {_status}</div><div style='font-size:1.25rem;font-weight:800;color:#f1f5f9;margin-top:4px'>{fixture}</div><div style='font-size:1.05rem;font-weight:700;color:#e2e8f0;margin-top:4px'>Main: {main_txt}</div><div style='font-size:0.88rem;color:#94a3b8;margin-top:2px'>{filt.get('decision_reason','')}</div></div>"
+    _branch = filt.get("branch") or filt.get("lock_label") or ""
+    _branch_txt = f" • {_branch}" if _branch else ""
+    head = f"<div style='background:{bg};border:1px solid {color};border-radius:12px;padding:14px 16px'><div style='font-size:0.75rem;letter-spacing:0.08em;font-weight:700;color:{color}'>{dec}{_branch_txt} • {_status}</div><div style='font-size:1.25rem;font-weight:800;color:#f1f5f9;margin-top:4px'>{fixture}</div><div style='font-size:1.05rem;font-weight:700;color:#e2e8f0;margin-top:4px'>Main: {main_txt}</div><div style='font-size:0.88rem;color:#94a3b8;margin-top:2px'>{filt.get('decision_reason','')}</div></div>"
     return f"<div class='match-card'>{head}<div style='margin-top:10px'>{''.join(lines)}</div><div style='font-size:0.78rem;color:#64748b;margin-top:8px'>Agreement: {agree_txt}</div></div>"
 
 def _filt_from_db_row(m):
