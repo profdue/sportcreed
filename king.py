@@ -267,27 +267,77 @@ def load_matches(pending_only=False, settled_only=False):
     return out
 
 # ---------------- Parse ----------------
+LAST_PDF_ERROR = ""
+
 def extract_pdf_text(file_bytes: bytes) -> str:
-    """Extract text from an uploaded SportyBet PDF. PyMuPDF first, pypdf/PyPDF2 fallback."""
+    """Extract text from an uploaded SportyBet PDF.
+
+    Tries PyMuPDF, then pypdf / PyPDF2, then pdfplumber, then the pdftotext CLI.
+    On total failure returns "" and sets LAST_PDF_ERROR to the real reason, so the
+    UI can say "PyMuPDF not installed" instead of blaming the PDF. A library that
+    opens the PDF but finds no text falls through to the next reader instead of
+    returning empty.
+    """
+    global LAST_PDF_ERROR
+    errs = []
+    import io as _io
+    # 1. PyMuPDF
     try:
         import fitz  # PyMuPDF
         doc = fitz.open(stream=file_bytes, filetype="pdf")
-        return "\n".join(p.get_text() for p in doc)
-    except Exception:
-        pass
-    try:
-        from pypdf import PdfReader
-    except Exception:
+        _t = "\n".join(p.get_text() for p in doc)
+        if _t.strip(): return _t
+        errs.append("PyMuPDF opened the PDF but found no text")
+    except ImportError:
+        errs.append("PyMuPDF not installed")
+    except Exception as e:
+        errs.append(f"PyMuPDF failed: {e}")
+    # 2. pypdf / PyPDF2
+    _reader = None
+    for _mod in ("pypdf", "PyPDF2"):
         try:
-            from PyPDF2 import PdfReader
-        except Exception:
-            return ""
+            _m = __import__(_mod)
+            _reader = _m.PdfReader(_io.BytesIO(file_bytes))
+            break
+        except ImportError:
+            errs.append(f"{_mod} not installed")
+        except Exception as e:
+            errs.append(f"{_mod} failed: {e}")
+    if _reader is not None:
+        try:
+            _t = "\n".join((p.extract_text() or "") for p in _reader.pages)
+            if _t.strip(): return _t
+            errs.append("pypdf/PyPDF2 opened the PDF but found no text")
+        except Exception as e:
+            errs.append(f"pypdf/PyPDF2 failed: {e}")
+    # 3. pdfplumber
     try:
-        import io as _io
-        reader = PdfReader(_io.BytesIO(file_bytes))
-        return "\n".join((p.extract_text() or "") for p in reader.pages)
-    except Exception:
-        return ""
+        import pdfplumber
+        with pdfplumber.open(_io.BytesIO(file_bytes)) as _pdf:
+            _t = "\n".join((p.extract_text() or "") for p in _pdf.pages)
+        if _t.strip(): return _t
+        errs.append("pdfplumber opened the PDF but found no text")
+    except ImportError:
+        errs.append("pdfplumber not installed")
+    except Exception as e:
+        errs.append(f"pdfplumber failed: {e}")
+    # 4. pdftotext CLI (poppler), if the host has it
+    try:
+        import subprocess, tempfile, os as _os
+        with tempfile.TemporaryDirectory() as _td:
+            _in = _os.path.join(_td, "in.pdf"); _out = _os.path.join(_td, "out.txt")
+            open(_in, "wb").write(file_bytes)
+            _r = subprocess.run(["pdftotext", "-layout", _in, _out], capture_output=True, timeout=60)
+            if _r.returncode == 0 and _os.path.exists(_out):
+                _t = open(_out, encoding="utf-8", errors="ignore").read()
+                if _t.strip(): return _t
+                errs.append("pdftotext ran but found no text")
+            else:
+                errs.append("pdftotext not available")
+    except Exception as e:
+        errs.append(f"pdftotext failed: {e}")
+    LAST_PDF_ERROR = "; ".join(errs)
+    return ""
 
 def _strip_pdf_noise(text: str) -> str:
     """Remove SportyBet PDF print footers/URLs/page markers that split a heading
@@ -936,7 +986,7 @@ with tab_new:
         if pdf_text.strip():
             st.caption(f"PDF read: {len(pdf_text):,} characters, {pdf_file.name}. Paste below is ignored.")
         else:
-            st.warning("Could not read text from this PDF. Paste the page text below instead.")
+            st.warning("Could not read text from this PDF. " + (f"Reason: {LAST_PDF_ERROR}. " if LAST_PDF_ERROR else "") + "This is an app setup issue, not the PDF — add PyMuPDF to requirements.txt (pip install PyMuPDF) and redeploy, or paste the page text below instead.")
     raw_in = st.text_area("Input (fallback — paste SportyBet page text)", height=280, label_visibility="collapsed", placeholder="Paste SportyBet page text here only if you have no PDF")
     run_text = (pdf_text.strip() if pdf_text.strip() else raw_in.strip())
     if st.button("Run BEST", type="primary") and run_text:
@@ -999,6 +1049,8 @@ with tab_lab:
     st.markdown("### Lab — test without saving")
     lab_pdf = st.file_uploader("SportyBet PDF (Lab)", type=["pdf"], label_visibility="collapsed", key="pdf_lab")
     lab_pdf_text = extract_pdf_text(lab_pdf.getvalue()) if lab_pdf is not None else ""
+    if lab_pdf is not None and not lab_pdf_text.strip() and LAST_PDF_ERROR:
+        st.warning("Could not read this PDF. Reason: " + LAST_PDF_ERROR + ". Add PyMuPDF to requirements.txt (pip install PyMuPDF) and redeploy, or paste the text below.")
     text_in = st.text_area("Text dump (fallback — paste if no PDF)", height=340, label_visibility="collapsed", key="lab_input")
     if lab_pdf_text.strip():
         text_in = lab_pdf_text
