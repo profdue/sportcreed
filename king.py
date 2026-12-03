@@ -516,11 +516,32 @@ def parse_filter_data(raw: str) -> dict:
                 return pairs[f"Over {line}"], pairs[f"Under {line}"]
         return None, None
 
-    # ---- Teams: "X vs Y" ----
+    # ---- Teams: header FIRST, betslip NEVER ----
+    # The header line already carries the true fixture:
+    # "Football / United Arab Emirates Arabian Gulf League / Al Jazira (UAE) vs Al Ain FC".
+    # The old code took the FIRST "X vs Y" in the flattened text, whose character class
+    # rejects "(" — so "(UAE)" killed the real header — and whose greedy first group
+    # then swallowed the betslip panel: "Levante vs Alaves Villarreal".
     home_team = away_team = None
-    mm = re.search(r"([A-Za-z][A-Za-z .'-]{2,40})\s+vs\s+([A-Za-z][A-Za-z .'-]{2,40})", text)
-    if mm: home_team, away_team = mm.group(1).strip(), mm.group(2).strip()
-    else:
+    _hm = re.search(r"Football\s*/\s*[^/\n]+?\s*/\s*(.+?)\s+vs\s+([^\n]+)", raw[:2000])
+    if _hm:
+        home_team, away_team = _hm.group(1).strip(), _hm.group(2).strip()
+    if not home_team or not away_team:
+        # Fallback (pasted text with no header): first "X vs Y" that is not part of
+        # the betslip chain "Multiple (x1) A vs B C vs D ... and N other matches".
+        # A chain member is betrayed by what sits right before it: "Multiple (xN)"
+        # for the first one, or a trailing "vs <Team>" for the rest. Team names are
+        # tempered-greedy so they can hold "(UAE)" but never swallow a "vs".
+        _name = r"[A-Za-z](?:(?!vs\b)[A-Za-z() .'-])*"  # must start with a letter, never ")"/"("
+        for _mm in re.finditer(r"(" + _name + r")\s+vs\s+(" + _name + r")", text):
+            _pre = text[max(0, _mm.start()-40): _mm.start()]
+            if re.search(r"Multiple\s*\(x\d+\)\s*$", _pre): continue
+            if re.search(r"vs\s+[A-Za-z() .'-]+\s*$", _pre): continue
+            _h, _a = _mm.group(1).strip(), _mm.group(2).strip()
+            if re.search(r"Multiple|Bet Stake|Pot\. Win|\(x\d+\)", _h + " " + _a): continue
+            home_team, away_team = _h, _a
+            break
+    if not home_team or not away_team:
         mm = re.search(r"([A-Za-z][A-Za-z]+)_vs_([A-Za-z][A-Za-z]+)", text)
         if mm: home_team, away_team = mm.group(1).strip(), mm.group(2).strip()
 
@@ -553,27 +574,27 @@ def parse_filter_data(raw: str) -> dict:
                     out[line] = {"Over": pairs[f"Over {line}"], "Under": pairs[f"Under {line}"]}
         return out
 
-    # ---- Exact Goals (full-time): "Exact Goals | Home Team Goals | ... Away Team Goals | ..." ----
+    # ---- Exact Goals (full-time): "Home Team Goals ... Away Team Goals ..." ----
+    # No "Exact Goals" parent heading in some PDFs — the team-goals markets stand
+    # alone (Al Jazira), so find them directly. Half guard is anchored: only skip
+    # when the heading itself is a half market ("1st Half - Home Team Goals").
     exact = {"home": {}, "away": {}}
-    for m in re.finditer(r"Exact Goals", text):
-        pre = text[max(0, m.start()-40): m.start()]
-        if re.search(r"Half", pre, flags=re.I): continue  # 1st/2nd Half Exact Goals, not full-time
-        block = text[m.end(): m.end()+600]
-        # Home Team Goals ... Away Team Goals ...
-        hm = re.search(r"Home Team Goals", block)
-        am = re.search(r"Away Team Goals", block)
-        if not hm or not am: continue
-        home_part = block[hm.end(): am.start()]
-        away_part = block[am.end(): am.end()+200]
-        def _exact_pairs(part):
-            # format: "4.90 0 2.90 1 3.33 2 3.60 3+" = price then label
-            pairs = {}
-            for pm in re.finditer(r"([0-9]+\.[0-9]+)\s+(0|1|2|3\+)", part):
-                if pm.group(2) not in pairs: pairs[pm.group(2)] = float(pm.group(1))
-            return pairs
+    def _exact_pairs(part):
+        # format: "4.90 0 2.90 1 3.33 2 3.60 3+" = price then label
+        pairs = {}
+        for pm in re.finditer(r"([0-9]+\.[0-9]+)\s+(0|1|2|3\+)", part):
+            if pm.group(2) not in pairs: pairs[pm.group(2)] = float(pm.group(1))
+        return pairs
+    for hm in re.finditer(r"Home Team Goals", text):
+        pre = text[max(0, hm.start()-40): hm.start()]
+        if re.search(r"(1st|2nd)\s*Half\s*-\s*$", pre, flags=re.I): continue
+        am = re.search(r"Away Team Goals", text[hm.end(): hm.end()+400])
+        if not am: continue
+        home_part = text[hm.end(): hm.end()+am.start()]
+        away_part = text[hm.end()+am.end(): hm.end()+am.end()+200]
         exact["home"] = _exact_pairs(home_part)
         exact["away"] = _exact_pairs(away_part)
-        break
+        if exact["home"] and exact["away"]: break
 
     # ---- Clean Sheet (full-time): "Home/Away Team Clean Sheet | Yes | No" ----
     home_cs_yes, home_cs_no = _yes_no("Home Team Clean Sheet")
@@ -893,21 +914,21 @@ def compute_agreement(facts: dict) -> dict:
             shape = f"{stronger_name} 2-0 / 2-1. Second shape: {stronger_name} 1-0."
             if strong_side == "home":
                 picks.append({"key": "home_over_1_5", "label": f"{home_team} Over 1.5 (to score 2+) — LEAN", "field": "home_over_1_5",
-                              "confidence": f"{_fmt(stronger_2p)} — a coin flip that leans yes", "pct": stronger_2p, "a": None, "b": None, "league": None, "avg": None,
-                              "decision": "YES", "reason": f"LEAN, not a lock: {home_team} Over 1.5 norm {stronger_2p}% (51-56% band). B capped/weak, Joint mixed.", "outcome": None, "tier": "PICK 1 — LEAN"})
+                              "confidence": _lang(stronger_2p), "pct": stronger_2p, "a": None, "b": None, "league": None, "avg": None,
+                              "decision": "YES", "reason": f"LEAN, not a lock: {home_team} Over 1.5 norm {stronger_2p}%. B capped/weak, Joint mixed.", "outcome": None, "tier": "PICK 1 — LEAN"})
                 picks.append({"key": "1x", "label": f"{home_team} to win — LEAN", "field": "1x",
                               "confidence": "Stronger side", "pct": None, "a": None, "b": None, "league": None, "avg": None,
                               "decision": "YES", "reason": f"Stronger side on 2+/3+ is {home_team}, so {home_team} to win. LEAN.", "outcome": None, "tier": "PICK 2 — LEAN"})
             else:
                 picks.append({"key": "away_over_1_5", "label": f"{away_team} Over 1.5 (to score 2+) — LEAN", "field": "away_over_1_5",
-                              "confidence": f"{_fmt(stronger_2p)} — a coin flip that leans yes", "pct": stronger_2p, "a": None, "b": None, "league": None, "avg": None,
-                              "decision": "YES", "reason": f"LEAN, not a lock: {away_team} Over 1.5 norm {stronger_2p}% (51-56% band). A capped/weak, Joint mixed.", "outcome": None, "tier": "PICK 1 — LEAN"})
+                              "confidence": _lang(stronger_2p), "pct": stronger_2p, "a": None, "b": None, "league": None, "avg": None,
+                              "decision": "YES", "reason": f"LEAN, not a lock: {away_team} Over 1.5 norm {stronger_2p}%. A capped/weak, Joint mixed.", "outcome": None, "tier": "PICK 1 — LEAN"})
                 picks.append({"key": "x2", "label": f"{away_team} to win — LEAN", "field": "x2",
                               "confidence": "Stronger side", "pct": None, "a": None, "b": None, "league": None, "avg": None,
                               "decision": "YES", "reason": f"Stronger side on 2+/3+ is {away_team}, so {away_team} to win. LEAN.", "outcome": None, "tier": "PICK 2 — LEAN"})
             if tot_o25[0] is not None and tot_o25[0] >= 51:
                 picks.append({"key": "over_2_5", "label": "Total Over 2.5 — LEAN only", "field": "over_2_5",
-                              "confidence": f"Over 2.5 norm {_fmt(tot_o25[0])} — a coin flip that leans yes", "pct": tot_o25[0], "a": None, "b": None, "league": None, "avg": None,
+                              "confidence": f"Over 2.5 norm {_lang(tot_o25[0])}", "pct": tot_o25[0], "a": None, "b": None, "league": None, "avg": None,
                               "decision": "LEAN", "reason": f"Total as a lean, not a lock: Over 2.5 norm {_fmt(tot_o25[0])}.", "outcome": None, "tier": "PICK 3 — LEAN"})
             main = picks[0]
         else:
