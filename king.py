@@ -834,17 +834,26 @@ def compute_agreement(facts: dict) -> dict:
             branch = "NO BET"
             picks.append({"key": "no_pick", "label": "No pick — strongest pick under 51%", "field": "no_pick",
                           "confidence": "", "a": None, "b": None, "league": None, "avg": None,
-                          "decision": "SKIP", "reason": f"Branch 2 shape, but strong side 2+ is {_fmt(stronger_2p)} — under 51%. No pick.", "outcome": None, "tier": ""})
+                          "decision": "SKIP", "reason": f"Branch 2 shape, but strongest pick is {stronger_name} to score 2+ at {_fmt(stronger_2p)} — under 51%. No pick.", "outcome": None, "tier": ""})
             main = None
     else:
         branch = "NO BET"
-        reason = f"A {a_state} + B {b_state} + Joint {joint_state} — no branch fires. Strongest pick {_fmt(stronger_2p)}. No pick."
+        _others = []
+        if gg_yes is not None:
+            _others.append(f"GG Yes {_fmt(gg_yes)} — not a pick: GG/Both needs Branch 1 (A + B + Joint all STRONG)")
+        if tot_o25[0] is not None:
+            _others.append(f"Total Over 2.5 {_fmt(tot_o25[0])} — {'under 51%' if tot_o25[0] < 51 else 'needs a branch to fire'}")
+        _others_txt = (" Closest others: " + "; ".join(_others) + ".") if _others else ""
+        reason = (f"A {a_state} + B {b_state} + Joint {joint_state} — no branch fires. "
+                  f"Strongest pick: {stronger_name} to score 2+ at {_fmt(stronger_2p)} — "
+                  f"{'under 51%, so no pick' if stronger_2p < 51 else 'but no branch fires, so no pick'}.{_others_txt}")
         picks.append({"key": "no_pick", "label": "No pick — no branch fires", "field": "no_pick",
                       "confidence": "", "a": None, "b": None, "league": None, "avg": None,
                       "decision": "SKIP", "reason": reason, "outcome": None, "tier": ""})
         main = None
     # ---- STEP 6: LOG — shape, not just win/loss ----
-    pick_txt = " + ".join(p["label"] for p in picks) if main else "NO PICK"
+    pick_txt = (" + ".join(p["label"] for p in picks) if main
+                else f"NO PICK — strongest: {stronger_name} to score 2+ at {_fmt(stronger_2p)}")
     log = {"A": a_state, "B": b_state, "Joint": joint_state, "Lie 2?": "Yes" if lie else "No",
            "Branch": branch, "Predicted shape": shape or "—", "Pick": pick_txt, "Result": ""}
     log_line = (f"LOG | A: {a_state} | B: {b_state} | Joint: {joint_state} | Lie 2? {'Yes' if lie else 'No'} | "
