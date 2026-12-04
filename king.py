@@ -388,6 +388,8 @@ def parse_filter_data(text):
 #   they can be challenged.
 # Only Conn2 OPEN -> Away win, Away Over 1.5.
 # Only Conn1 OPEN -> Home win, Home Over 1.5. Neither OPEN -> No bet.
+# LABEL (not a pick, not a combination, does not mean + anything):
+# when the pick is Both Score, attach the label "Both, by 1".
 # Confirm checks (do NOT change pick): Both-markets agreement, Added 3+ table, Floor/No-Lie.
 def _conn_state(x, y):
     if x is None or y is None: return "UNKNOWN"
@@ -500,6 +502,10 @@ def compute_agreement(facts):
     # Keep old keys the card / storage already use. verdict = THE PICK (not BEST/LEAN).
     verdict = pick
     picks = [f"THE PICK: {pick}"]
+    # Label only: "Both, by 1" when BTTS triggers. Not a pick, not a combination, does not mean + anything.
+    shape_label = "Both, by 1" if pick == "Both Score" else None
+    if shape_label:
+        picks.append(f"Label: {shape_label} — label only, not a pick, not a combination.")
     picks.append(f"Conn1: Home Team Goals to score {_pct(a_over05)}% vs Away Team Clean Sheet concedes (100% - Yes) {_pct(b_concedes)}% = {conn1}")
     picks.append(f"Conn2: Away Team Goals to score {_pct(b_over05)}% vs Home Team Clean Sheet concedes (100% - Yes) {_pct(a_concedes)}% = {conn2}")
     picks.append(f"Confirm — Both agree: {both_agree} (Teams to Score — Both teams {_pct(both_tts)}%, GG/NG — Yes {_pct(gg_yes)}%)")
@@ -527,6 +533,7 @@ def compute_agreement(facts):
         "lie_2": int(bool(lie2)), "lie2": lie2, "lie2_floor": lie2_floor,
         "joint_survives_split": True, "joint_split_reasons": [],
         "predicted_shape": shape, "shape": shape, "shape_total": shape_total,
+        "label": shape_label,
         "margin_pred": "-", "has_winning_margin": bool(facts.get("odds_winning_margin")),
         "strongest": main_pct, "stronger_side": pick,
         "main_pick_label": picks[0] if picks else "", "main_pick_decision": verdict, "main_pick_pct": main_pct,
@@ -536,7 +543,7 @@ def compute_agreement(facts):
           "a_to_score": a_to_score, "b_to_score": b_to_score, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": a_2plus, "b_2plus": b_2plus, "both": both_tts,
           "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes,
           "a_3plus": a_3plus, "b_3plus": b_3plus, "added_3plus": added_3plus, "expected_over25": expected_over25, "added_flag": added_flag,
-          "both_agree": both_agree, "lie_note": lie_note, "clean_source": clean_source, "do_not": do_not},
+          "both_agree": both_agree, "lie_note": lie_note, "clean_source": clean_source, "do_not": do_not, "label": shape_label},
     }
 
 # ---------------- Storage (same shell names) ----------------
@@ -668,6 +675,8 @@ def _card_html(m, filt, settled=False):
     vc, vbg = _verdict_color(verdict)
     shape = filt.get("predicted_shape") or "-"
     sec = filt.get("sections") or {}
+    label = filt.get("label") or sec.get("label")
+    label_chip = f"""<span style="background:#fffaeb;color:#b54708;padding:5px 10px;border-radius:999px;font-weight:700;">Label: {label}</span>""" if label else ""
     a_c = _state_color(filt.get("a_state")); b_c = _state_color(filt.get("b_state")); j_c = _state_color(filt.get("joint_state"))
     # Picks: old format is dicts with many junk fields. Show ONLY relevant info:
     # label + pct + decision + confidence. Hide a_pct, b_pct, avg_pct, league_pct, is_main,
@@ -698,6 +707,7 @@ def _card_html(m, filt, settled=False):
           <span style="background:#fef0c7;color:#b54708;padding:5px 10px;border-radius:999px;font-weight:700;">B: <span style="color:{b_c};">{filt.get('b_state')}</span></span>
           <span style="background:#d1fadf;color:#027a48;padding:5px 10px;border-radius:999px;font-weight:700;">Joint: <span style="color:{j_c};">{filt.get('joint_state')}</span></span>
           <span style="background:#f4ebff;color:#6941c6;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
+          {label_chip}
         </div>
         <div style="margin-top:10px;color:#344054;font-size:14px;">{_side_data_line("A", filt)}<br>{_side_data_line("B", filt)}</div>
         <div style="margin-top:12px;color:#475467;">Conn1: <b style="color:{_state_color(sec.get('conn1'))};">{sec.get('conn1')}</b> &nbsp;|&nbsp; Conn2: <b style="color:{_state_color(sec.get('conn2'))};">{sec.get('conn2')}</b></div>
