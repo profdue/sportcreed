@@ -394,8 +394,10 @@ def parse_filter_data(text):
 # LABEL (not a pick, not a combination, does not mean + anything): when the pick is BTTS, attach "Both, by 1".
 # Old v4 OPEN / COIN FLIP / CLOSED connection logic is REPLACED and is no longer the logic.
 
-# ---------------- Match Winner — STRICTLY SEPARATE logic ----------------
-# Does NOT touch the BTTS / Under 3.5 pick. Does NOT change verdict, BEST/LEAN, or Performance grading of the main pick.
+# ---------------- Match Winner — BRANCH 2 of the COMPLETE logic ----------------
+# Complete logic = Branch 1 (BTTS / Under 3.5) + Branch 2 (Match Winner).
+# Branch 2 does NOT change Branch 1's pick. A match is NO BET overall ONLY if BOTH branches say No Bet.
+# If either branch fires, the complete logic has a pick.
 # Rule: one side to score >= 80% AND to-score gap >= 20 AND concedes gap >= 20 -> that side wins.
 # CLOSE TO 20: candidate >= 80% AND both gaps >= 15 but NOT both >= 20 -> flagged, still NO pick.
 def _match_winner(a_to_score, b_to_score, a_concedes, b_concedes):
@@ -419,6 +421,22 @@ def _match_winner(a_to_score, b_to_score, a_concedes, b_concedes):
 def _winner_from_sections(sec):
     sec = sec or {}
     return _match_winner(sec.get("a_over05"), sec.get("b_over05"), sec.get("a_concedes"), sec.get("b_concedes"))
+
+def _complete_logic(filt):
+    # Complete logic: PICK if EITHER branch fires. NO BET only if BOTH say No Bet.
+    # Branch 1 = BTTS / Under 3.5 (filt joint_state). Branch 2 = Match Winner.
+    sec = (filt or {}).get("sections") or {}
+    win = _winner_from_sections(sec)
+    b1 = filt.get("joint_state") or filt.get("main_pick_decision") or "No bet"
+    b1_pick = b1 not in ("No bet", "NO BET", "No Bet")
+    b2_pick = win.get("status") == "PICK"
+    if b1_pick and b2_pick:
+        return f"COMPLETE LOGIC: PICK — {b1} (BTTS / Under) + {win['side']} wins (Match Winner)"
+    if b2_pick:
+        return f"COMPLETE LOGIC: PICK — {win['side']} wins (Match Winner) | BTTS / Under: No bet"
+    if b1_pick:
+        return f"COMPLETE LOGIC: PICK — {b1} (BTTS / Under) | Match Winner: No pick"
+    return "COMPLETE LOGIC: NO BET — neither branch fired"
 
 def compute_agreement(facts):
     # Normalize every market first. Never raw. Never average A and B.
@@ -720,7 +738,7 @@ def _card_html(m, filt, settled=False):
 <div style="margin-top:6px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{sec.get('shape_total','')}</div>
 <div style="margin-top:6px;color:#475467;">Margin: {sec.get('margin_pred','')}</div>
 <div style="margin-top:10px;">{picks_html}</div>
-<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Match Winner — separate logic, does not change the pick above:</b> {_winner_from_sections(sec)["line"]}</div>
+<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Match Winner — Branch 2 of the complete logic:</b> {_winner_from_sections(sec)["line"]}</div><div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>{_complete_logic(filt)}</b></div>
 </div>
 </div>"""
 
@@ -730,7 +748,7 @@ def _card_html(m, filt, settled=False):
 # + post-analysis data. Actual is log only — never feeds the logic.
 
 def _perf_winner_note(win, ah_i, aa_i):
-    # Grade ONLY the Match Winner pick against the actual. Post-analysis only. Never feeds logic.
+    # Grade ONLY the Match Winner pick (Branch 2) against the actual. Post-analysis only. Never feeds logic.
     if not win or win.get("status") != "PICK":
         return ""
     side = win.get("side")
@@ -793,7 +811,7 @@ def _perf_card_html(m, filt):
 <div style="margin-top:10px;color:#344054;font-size:14px;">{_side_data_line("A", filt)}</div>
 <div style="color:#344054;font-size:14px;">{_side_data_line("B", filt)}</div>
 <div style="margin-top:10px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{nums_line}</div>
-<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Match Winner — separate logic, does not change the pick above:</b> {_winner_from_sections(sec)["line"]}{_perf_winner_note(_winner_from_sections(sec), ah_i, aa_i)}</div>
+<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Match Winner — Branch 2 of the complete logic:</b> {_winner_from_sections(sec)["line"]}{_perf_winner_note(_winner_from_sections(sec), ah_i, aa_i)}</div>
 <div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Post-analysis (actual is log only):</b> Total {total} | BTTS {'Yes' if btts_actual else 'No'} | Under 3.5 {'Yes' if under35_actual else 'No'}</div>
 <div style="background:#f2f4f7;border-radius:10px;padding:0 12px 10px 12px;color:#101828;">{grade_note}</div>
 </div>
