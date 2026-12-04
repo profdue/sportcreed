@@ -419,6 +419,18 @@ def _match_winner(a_to_score, b_to_score, a_concedes, b_concedes):
             "line": f"Match Winner: No pick — to-score gap {to_gap:.1f}, concedes gap {co_gap:.1f}."}
 
 
+
+def _with_team_names(text, home, away):
+    # "ALWAYS PUT TEAM NAMES": stored picks / shape_total from old rows still say "A to score".
+    # Rewrite them to team names at display time. Order matters: do the long phrases first.
+    if not text: return text or ""
+    s = str(text)
+    s = s.replace("A to score", f"{home or 'A'} to score")
+    s = s.replace("B to score", f"{away or 'B'} to score")
+    s = s.replace("A concedes", f"{home or 'A'} concedes")
+    s = s.replace("B concedes", f"{away or 'B'} concedes")
+    return s
+
 def _team_for_side(side, home, away):
     if side == "A": return home or "A"
     if side == "B": return away or "B"
@@ -490,10 +502,11 @@ def compute_agreement(facts):
     b_3plus = n_exact_b[3] if n_exact_b and len(n_exact_b) >= 4 else None
     added_3plus = (a_3plus + b_3plus) if (a_3plus is not None and b_3plus is not None) else None
     nums = [a_over05, b_over05, a_concedes, b_concedes]
-    nums_txt = f"A to score {_pct(a_over05)}%, B to score {_pct(b_over05)}%, A concedes {_pct(a_concedes)}%, B concedes {_pct(b_concedes)}%"
+    _hn = facts.get("home_team") or "A"; _an = facts.get("away_team") or "B"
+    nums_txt = f"{_hn} to score {_pct(a_over05)}%, {_an} to score {_pct(b_over05)}%, {_hn} concedes {_pct(a_concedes)}%, {_an} concedes {_pct(b_concedes)}%"
     # ---- FAIL-CLOSED: any of the 4 numbers missing = No bet, not a guess ----
     if None in nums:
-        missing = [n for n, v in [("A to score (A Over 0.5 / Home Team Goals 0)", a_over05), ("B to score (B Over 0.5 / Away Team Goals 0)", b_over05), ("A concedes (Home Team Clean Sheet Yes)", a_concedes), ("B concedes (Away Team Clean Sheet Yes)", b_concedes)] if v is None]
+        missing = [n for n, v in [(f"{_hn} to score ({_hn} Over 0.5 / Home Team Goals 0)", a_over05), (f"{_an} to score ({_an} Over 0.5 / Away Team Goals 0)", b_over05), (f"{_hn} concedes (Home Team Clean Sheet Yes)", a_concedes), (f"{_an} concedes (Away Team Clean Sheet Yes)", b_concedes)] if v is None]
         picks_missing = [f"THE PICK: No bet — market missing — Missing: {', '.join(missing)}. Parser refused to guess."]
         return {"decision": "NO BET", "verdict": "No bet", "branch": "No bet", "a_state": "MIXED", "b_state": "MIXED", "joint_state": "No bet", "conn1": "MIXED", "conn2": "MIXED", "a_to_score": a_to_score, "b_to_score": b_to_score, "a_2plus": a_2plus, "b_2plus": b_2plus, "both": both_tts, "only_home": (n_tts[1] if n_tts and len(n_tts) >= 4 else None), "only_away": (n_tts[2] if n_tts and len(n_tts) >= 4 else None), "none_p": (n_tts[0] if n_tts and len(n_tts) >= 4 else None), "over25": over25, "lead2_yes": lead2_yes, "lead2_home": None, "lead2_away": None, "lie_2": 0, "lie2": None, "lie2_floor": None, "joint_survives_split": False, "joint_split_reasons": [], "predicted_shape": "Missing market", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "label": None, "margin_pred": "-", "has_winning_margin": False, "strongest": None, "stronger_side": "No bet", "main_pick_label": picks_missing[0], "main_pick_decision": "No bet", "main_pick_pct": None, "main_pick_key": "no_bet_missing", "match_winner": _match_winner(a_over05, b_over05, a_concedes, b_concedes), "match_winner_status": "NO PICK", "match_winner_side": None, "picks": picks_missing, "decision_reason": "Missing: " + ", ".join(missing), "sections": {"a_state": "MIXED", "b_state": "MIXED", "joint_state": "No bet", "conn1": "MIXED", "conn2": "MIXED", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "-", "lie2": None, "lie2_floor": None, "a_to_score": a_to_score, "b_to_score": b_to_score, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": a_2plus, "b_2plus": b_2plus, "both": both_tts, "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes, "a_3plus": a_3plus, "b_3plus": b_3plus, "added_3plus": added_3plus, "expected_over25": None, "added_flag": "missing", "both_agree": "unknown", "lie_note": "unknown", "clean_source": clean_source, "do_not": "Everything", "label": None, "rule": "Missing market", "four_numbers": nums}}
     # ---- SHAPE from the range of all 4 ----
@@ -675,13 +688,14 @@ def _state_color(s):
     return "#475467"
 
 
-def _side_data_line(side, filt):
+def _side_data_line(side, filt, home=None, away=None):
     sec = filt.get("sections") or {}
+    team = home if side == "A" else away
     if side == "A":
         ts, ex, two, st = sec.get("a_to_score"), sec.get("a_exact"), sec.get("a_2plus"), filt.get("a_state")
     else:
         ts, ex, two, st = sec.get("b_to_score"), sec.get("b_exact"), sec.get("b_2plus"), filt.get("b_state")
-    if ts is None and not ex: return f"{side}: {st} — no numbers saved (old row, re-run PDF to see data)"
+    if ts is None and not ex: return f"{team or side}: {st} — no numbers saved (old row, re-run PDF to see data)"
     def _p(x): return f"{round(float(x)*100,1)}%" if x is not None else "—"
     e0 = _p(ex[0]) if ex and len(ex) > 0 else "—"; e1 = _p(ex[1]) if ex and len(ex) > 1 else "—"
     gap = f"{abs(round(float(ex[0])*100,1)-round(float(ex[1])*100,1)):.1f}%" if ex and len(ex) > 1 else "—"
@@ -691,7 +705,7 @@ def _side_data_line(side, filt):
     else: why = ""
     heading = "Home Team Goals" if side == "A" else "Away Team Goals"
     suffix = f" — {why}" if why else ""
-    return f"{side} — {heading}: 0 = {e0}, 1 = {e1} (gap {gap}), 2+ = {_p(two)} — to score {_p(ts)} — {st}{suffix}"
+    return f"{team or side} — {heading}: 0 = {e0}, 1 = {e1} (gap {gap}), 2+ = {_p(two)} — {team or side} to score {_p(ts)} — {st}{suffix}"
 
 
 def _save_actual(mid, hg, ag):
@@ -738,8 +752,8 @@ def _card_html(m, filt, settled=False):
             if dec: parts.append(dec)
             txt = " — ".join([x for x in parts if x])
             if conf and conf not in txt: txt = f"{txt} · {conf}" if txt else conf
-            return txt or str(pp)
-        return str(pp)
+            return _with_team_names(txt or str(pp), home, away)
+        return _with_team_names(str(pp), home, away)
     _raw_picks = list(filt.get("picks") or [])
     if _win0.get("status") == "PICK" and _b1 in ("No bet", "NO BET", "No Bet"):
         # Drop Branch 1's "THE PICK: No bet" line — complete logic has a pick, so NO BET must not show as THE PICK.
@@ -755,16 +769,16 @@ def _card_html(m, filt, settled=False):
 </div>
 <div style="padding:16px 18px;">
 <div style="display:flex;gap:8px;flex-wrap:wrap;">
-<span style="background:#eef4ff;color:#3538cd;padding:5px 10px;border-radius:999px;font-weight:700;">A: <span style="color:{a_c};">{filt.get('a_state')}</span></span>
-<span style="background:#fef0c7;color:#b54708;padding:5px 10px;border-radius:999px;font-weight:700;">B: <span style="color:{b_c};">{filt.get('b_state')}</span></span>
+<span style="background:#eef4ff;color:#3538cd;padding:5px 10px;border-radius:999px;font-weight:700;">{home}: <span style="color:{a_c};">{filt.get('a_state')}</span></span>
+<span style="background:#fef0c7;color:#b54708;padding:5px 10px;border-radius:999px;font-weight:700;">{away}: <span style="color:{b_c};">{filt.get('b_state')}</span></span>
 <span style="background:#d1fadf;color:#027a48;padding:5px 10px;border-radius:999px;font-weight:700;">Joint: <span style="color:{j_c};">{filt.get('joint_state')}</span></span>
 <span style="background:#f4ebff;color:#6941c6;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
 {label_chip}
 </div>
-<div style="margin-top:10px;color:#344054;font-size:14px;">{_side_data_line("A", filt)}</div>
-<div style="color:#344054;font-size:14px;">{_side_data_line("B", filt)}</div>
-<div style="margin-top:12px;color:#475467;">Conn1: <b style="color:{_state_color(sec.get('conn1'))};">{sec.get('conn1')}</b> | Conn2: <b style="color:{_state_color(sec.get('conn2'))};">{sec.get('conn2')}</b></div>
-<div style="margin-top:6px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{sec.get('shape_total','')}</div>
+<div style="margin-top:10px;color:#344054;font-size:14px;">{_side_data_line("A", filt, home, away)}</div>
+<div style="color:#344054;font-size:14px;">{_side_data_line("B", filt, home, away)}</div>
+<div style="margin-top:12px;color:#475467;">{home} Conn: <b style="color:{_state_color(sec.get('conn1'))};">{sec.get('conn1')}</b> | {away} Conn: <b style="color:{_state_color(sec.get('conn2'))};">{sec.get('conn2')}</b></div>
+<div style="margin-top:6px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{_with_team_names(sec.get('shape_total',''), home, away)}</div>
 <div style="margin-top:6px;color:#475467;">Margin: {sec.get('margin_pred','')}</div>
 <div style="margin-top:10px;">{picks_html}</div>
 <div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Match Winner — Branch 2 of the complete logic:</b> {_winner_line_team(_winner_from_sections(sec), home, away)}</div><div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>{_complete_logic(filt, home, away)}</b></div>
@@ -821,9 +835,9 @@ def _perf_card_html(m, filt):
     # 4 numbers from stored sections (old rows may not have them).
     _n = [sec.get("a_over05"), sec.get("b_over05"), sec.get("a_concedes"), sec.get("b_concedes")]
     if all(v is not None for v in _n):
-        nums_line = f"A to score {_pct(_n[0])}%, B to score {_pct(_n[1])}%, A concedes {_pct(_n[2])}%, B concedes {_pct(_n[3])}%"
+        nums_line = f"{home} to score {_pct(_n[0])}%, {away} to score {_pct(_n[1])}%, {home} concedes {_pct(_n[2])}%, {away} concedes {_pct(_n[3])}%"
     else:
-        nums_line = sec.get("shape_total") or ""
+        nums_line = _with_team_names(sec.get("shape_total") or "", home, away)
     return f"""<div style="border:1px solid #d0d5dd;border-radius:16px;overflow:hidden;margin:14px 0;background:#fff;box-shadow:0 4px 16px rgba(16,24,40,0.08);">
 <div style="background:linear-gradient(90deg,#101828,#6941c6,#12b76a);padding:14px 18px;color:#fff;display:flex;justify-content:space-between;align-items:center;">
 <div style="font-size:20px;font-weight:800;">{home} <span style="opacity:.7;font-weight:400;">vs</span> {away}</div>
@@ -838,8 +852,8 @@ def _perf_card_html(m, filt):
 <span style="background:#f4ebff;color:#6941c6;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
 <span style="background:#fffaeb;color:#b54708;padding:5px 10px;border-radius:999px;font-weight:700;">Rule: {rule}</span>
 </div>
-<div style="margin-top:10px;color:#344054;font-size:14px;">{_side_data_line("A", filt)}</div>
-<div style="color:#344054;font-size:14px;">{_side_data_line("B", filt)}</div>
+<div style="margin-top:10px;color:#344054;font-size:14px;">{_side_data_line("A", filt, home, away)}</div>
+<div style="color:#344054;font-size:14px;">{_side_data_line("B", filt, home, away)}</div>
 <div style="margin-top:10px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{nums_line}</div>
 <div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Match Winner — Branch 2 of the complete logic:</b> {_winner_line_team(_winner_from_sections(sec), home, away)}{_perf_winner_note(_winner_from_sections(sec), ah_i, aa_i, home, away)}</div>
 <div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Post-analysis (actual is log only):</b> Total {total} | BTTS {'Yes' if btts_actual else 'No'} | Under 3.5 {'Yes' if under35_actual else 'No'}</div>
