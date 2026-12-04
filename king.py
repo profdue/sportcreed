@@ -418,11 +418,27 @@ def _match_winner(a_to_score, b_to_score, a_concedes, b_concedes):
     return {"status": "NO PICK", "side": cand if cand_val >= 0.80 else None, "to_score_gap": to_gap, "concedes_gap": co_gap,
             "line": f"Match Winner: No pick — to-score gap {to_gap:.1f}, concedes gap {co_gap:.1f}."}
 
+
+def _team_for_side(side, home, away):
+    if side == "A": return home or "A"
+    if side == "B": return away or "B"
+    return side or "-"
+
+def _winner_line_team(win, home, away):
+    # _match_winner line uses side letters ("A wins", "CLOSE TO 20 — A"). Show team names instead.
+    line = (win or {}).get("line") or ""
+    side = (win or {}).get("side")
+    if side in ("A", "B"):
+        team = _team_for_side(side, home, away)
+        line = line.replace(f"CLOSE TO 20 — {side}", f"CLOSE TO 20 — {team}")
+        line = line.replace(f"{side} wins", f"{team} wins")
+    return line
+
 def _winner_from_sections(sec):
     sec = sec or {}
     return _match_winner(sec.get("a_over05"), sec.get("b_over05"), sec.get("a_concedes"), sec.get("b_concedes"))
 
-def _complete_logic(filt):
+def _complete_logic(filt, home=None, away=None):
     # Complete logic: PICK if EITHER branch fires. NO BET only if BOTH say No Bet.
     # Branch 1 = BTTS / Under 3.5 (filt joint_state). Branch 2 = Match Winner.
     sec = (filt or {}).get("sections") or {}
@@ -430,10 +446,11 @@ def _complete_logic(filt):
     b1 = filt.get("joint_state") or filt.get("main_pick_decision") or "No bet"
     b1_pick = b1 not in ("No bet", "NO BET", "No Bet")
     b2_pick = win.get("status") == "PICK"
+    team = _team_for_side(win.get("side"), home, away) if b2_pick else None
     if b1_pick and b2_pick:
-        return f"COMPLETE LOGIC: PICK — {b1} (BTTS / Under) + {win['side']} wins (Match Winner)"
+        return f"COMPLETE LOGIC: PICK — {b1} (BTTS / Under) + {team} wins (Match Winner)"
     if b2_pick:
-        return f"COMPLETE LOGIC: PICK — {win['side']} wins (Match Winner) | BTTS / Under: No bet"
+        return f"COMPLETE LOGIC: PICK — {team} wins (Match Winner) | BTTS / Under: No bet"
     if b1_pick:
         return f"COMPLETE LOGIC: PICK — {b1} (BTTS / Under) | Match Winner: No pick"
     return "COMPLETE LOGIC: NO BET — neither branch fired"
@@ -640,7 +657,7 @@ def _delete_match(mid):
 # ---------------- Card (colour display restored) ----------------
 def _verdict_color(v):
     v = (v or "").upper()
-    if v in ("BEST", "A WINS", "B WINS", "PICK"): return "#0a7a3b", "#e6f7ec"
+    if v in ("BEST", "PICK") or v.endswith(" WINS"): return "#0a7a3b", "#e6f7ec"
     if v == "LEAN": return "#9a6a00", "#fff7d6"
     return "#7a1f1f", "#fdecec"
 
@@ -698,7 +715,7 @@ def _card_html(m, filt, settled=False):
     _win0 = _winner_from_sections((filt.get("sections") or {}))
     _b1 = filt.get("joint_state") or filt.get("main_pick_decision") or "No bet"
     if _win0.get("status") == "PICK" and _b1 in ("No bet", "NO BET", "No Bet"):
-        verdict = f"{_win0.get('side')} WINS"
+        verdict = f"{_team_for_side(_win0.get('side'), home, away)} WINS"
     else:
         verdict = filt.get("verdict") or filt.get("decision") or "NO BET"
     vc, vbg = _verdict_color(verdict)
@@ -727,7 +744,7 @@ def _card_html(m, filt, settled=False):
     if _win0.get("status") == "PICK" and _b1 in ("No bet", "NO BET", "No Bet"):
         # Drop Branch 1's "THE PICK: No bet" line — complete logic has a pick, so NO BET must not show as THE PICK.
         _raw_picks = [pp for pp in _raw_picks if "THE PICK: No bet" not in str(_pick_line(pp))]
-        _raw_picks = [f"THE PICK: {_win0.get('side')} wins (Match Winner)"] + _raw_picks
+        _raw_picks = [f"THE PICK: {_team_for_side(_win0.get('side'), home, away)} wins (Match Winner)"] + _raw_picks
     picks_html = "".join([f"<div style='background:#f2f4f7;border-left:4px solid #6941c6;padding:8px 10px;border-radius:8px;margin:6px 0;color:#101828;'>{_pick_line(p)}</div>" for p in _raw_picks])
     # No leading newline / indent: Markdown reads an indented block as code and shows the tail as raw HTML.
     # No <br> between the A and B lines: two stacked divs instead. No &nbsp;.
@@ -750,7 +767,7 @@ def _card_html(m, filt, settled=False):
 <div style="margin-top:6px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{sec.get('shape_total','')}</div>
 <div style="margin-top:6px;color:#475467;">Margin: {sec.get('margin_pred','')}</div>
 <div style="margin-top:10px;">{picks_html}</div>
-<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Match Winner — Branch 2 of the complete logic:</b> {_winner_from_sections(sec)["line"]}</div><div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>{_complete_logic(filt)}</b></div>
+<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Match Winner — Branch 2 of the complete logic:</b> {_winner_line_team(_winner_from_sections(sec), home, away)}</div><div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>{_complete_logic(filt, home, away)}</b></div>
 </div>
 </div>"""
 
@@ -759,17 +776,18 @@ def _card_html(m, filt, settled=False):
 # Completed match only. Shows a snippet of the prematch card + the input (actual) score
 # + post-analysis data. Actual is log only — never feeds the logic.
 
-def _perf_winner_note(win, ah_i, aa_i):
+def _perf_winner_note(win, ah_i, aa_i, home=None, away=None):
     # Grade ONLY the Match Winner pick (Branch 2) against the actual. Post-analysis only. Never feeds logic.
     if not win or win.get("status") != "PICK":
         return ""
     side = win.get("side")
+    team = _team_for_side(side, home, away)
     actual = "A" if ah_i > aa_i else ("B" if aa_i > ah_i else "Draw")
     if actual == "Draw":
         return " Result: Draw — winner pick did not win (side did not lose)."
     if actual == side:
-        return f" Result: WIN — {side} won."
-    return f" Result: LOSS — {actual} won, not {side}."
+        return f" Result: WIN — {team} won."
+    return f" Result: LOSS — {_team_for_side(actual, home, away)} won, not {team}."
 
 def _perf_card_html(m, filt):
     home = m.get("home_team") or "?"; away = m.get("away_team") or "?"
@@ -823,7 +841,7 @@ def _perf_card_html(m, filt):
 <div style="margin-top:10px;color:#344054;font-size:14px;">{_side_data_line("A", filt)}</div>
 <div style="color:#344054;font-size:14px;">{_side_data_line("B", filt)}</div>
 <div style="margin-top:10px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{nums_line}</div>
-<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Match Winner — Branch 2 of the complete logic:</b> {_winner_from_sections(sec)["line"]}{_perf_winner_note(_winner_from_sections(sec), ah_i, aa_i)}</div>
+<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Match Winner — Branch 2 of the complete logic:</b> {_winner_line_team(_winner_from_sections(sec), home, away)}{_perf_winner_note(_winner_from_sections(sec), ah_i, aa_i, home, away)}</div>
 <div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Post-analysis (actual is log only):</b> Total {total} | BTTS {'Yes' if btts_actual else 'No'} | Under 3.5 {'Yes' if under35_actual else 'No'}</div>
 <div style="background:#f2f4f7;border-radius:10px;padding:0 12px 10px 12px;color:#101828;">{grade_note}</div>
 </div>
