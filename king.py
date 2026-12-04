@@ -256,14 +256,30 @@ def compute_agreement(facts):
     }
 
 # ---------------- Storage (same shell names) ----------------
+def _as_list(v):
+    # Supabase jsonb comes back as list/dict, SQLite comes back as str. Handle both, never crash.
+    if v is None: return []
+    if isinstance(v, list): return v
+    if isinstance(v, str):
+        try: return json.loads(v) if v.strip() else []
+        except Exception: return []
+    return []
+
+def _as_dict(v):
+    if v is None: return {}
+    if isinstance(v, dict): return v
+    if isinstance(v, str):
+        try: return json.loads(v) if v.strip() else {}
+        except Exception: return {}
+    return {}
+
 def _filt_from_db_row(m):
-    try: picks = json.loads(m.get("picks") or "[]")
-    except Exception: picks = []
+    picks = _as_list(m.get("picks"))
     return {"decision": m.get("decision") or "NO BET", "verdict": m.get("decision") or "NO BET",
             "a_state": m.get("a_state"), "b_state": m.get("b_state"), "joint_state": m.get("joint_state"),
             "predicted_shape": m.get("predicted_shape"), "main_pick_label": m.get("main_pick_label"),
             "main_pick_decision": m.get("main_pick_decision"), "main_pick_pct": m.get("main_pick_pct"),
-            "picks": picks, "sections": json.loads(m.get("sections") or "{}") if m.get("sections") else {}}
+            "picks": picks, "sections": _as_dict(m.get("sections"))}
 
 def _find_existing_match(home, away, raw, kickoff_date=None):
     url, key = _supabase_cfg()
