@@ -365,11 +365,11 @@ def compute_agreement(facts):
     if None in (a_over05, b_over05, a_concedes, b_concedes):
         missing = [n for n, v in [("A Over 0.5 (Exact Goals Home)", a_over05), ("B Over 0.5 (Exact Goals Away)", b_over05), ("A concedes (Clean Sheet Home)", a_concedes), ("B concedes (Clean Sheet Away)", b_concedes)] if v is None]
         _picks_missing = [f"THE PICK: No bet — market missing — Missing: {', '.join(missing)}. Parser refused to guess."]
-        return {"decision": "NO BET", "verdict": "No bet", "branch": "No bet", "a_state": "UNKNOWN", "b_state": "UNKNOWN", "joint_state": "No bet", "conn1": "UNKNOWN", "conn2": "UNKNOWN", "a_to_score": a_over05, "b_to_score": b_over05, "a_2plus": None, "b_2plus": None, "both": (n_tts[3] if n_tts and len(n_tts) >= 4 else None), "only_home": None, "only_away": None, "none_p": None, "over25": (n_over25[0] if n_over25 else None), "lead2_yes": (n_lead2[0] if n_lead2 else None), "lead2_home": None, "lead2_away": None, "lie_2": 0, "lie2": None, "lie2_floor": None, "joint_survives_split": False, "joint_split_reasons": [], "predicted_shape": "Missing market", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "Do NOT bet margin — v4 pick is one row only", "has_winning_margin": False, "strongest": None, "stronger_side": "No bet", "main_pick_label": _picks_missing[0], "main_pick_decision": "No bet", "main_pick_pct": None, "main_pick_key": "no_bet_missing", "picks": _picks_missing, "decision_reason": "Missing: " + ", ".join(missing), "sections": {"a_state": "UNKNOWN", "b_state": "UNKNOWN", "joint_state": "No bet", "conn1": "UNKNOWN", "conn2": "UNKNOWN", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "Do NOT bet margin — v4 pick is one row only", "lie2": None, "lie2_floor": None, "a_to_score": a_over05, "b_to_score": b_over05, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": None, "b_2plus": None, "both": (n_tts[3] if n_tts and len(n_tts) >= 4 else None), "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes, "a_3plus": None, "b_3plus": None, "added_3plus": None, "expected_over25": None, "added_flag": "missing", "both_agree": "unknown", "lie_note": "unknown", "clean_source": clean_source, "do_not": "Everything"}}
+        return {"decision": "NO BET", "verdict": "No bet", "branch": "No bet", "a_state": "UNKNOWN", "b_state": "UNKNOWN", "joint_state": "No bet", "conn1": "UNKNOWN", "conn2": "UNKNOWN", "a_to_score": a_over05, "b_to_score": b_over05, "a_2plus": None, "b_2plus": None, "both": (n_tts[3] if n_tts and len(n_tts) >= 4 else None), "only_home": None, "only_away": None, "none_p": None, "over25": (n_over25[0] if n_over25 else None), "lead2_yes": (n_lead2[0] if n_lead2 else None), "lead2_home": None, "lead2_away": None, "lie_2": 0, "lie2": None, "lie2_floor": None, "joint_survives_split": False, "joint_split_reasons": [], "predicted_shape": "Missing market", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "-", "has_winning_margin": False, "strongest": None, "stronger_side": "No bet", "main_pick_label": _picks_missing[0], "main_pick_decision": "No bet", "main_pick_pct": None, "main_pick_key": "no_bet_missing", "picks": _picks_missing, "decision_reason": "Missing: " + ", ".join(missing), "sections": {"a_state": "UNKNOWN", "b_state": "UNKNOWN", "joint_state": "No bet", "conn1": "UNKNOWN", "conn2": "UNKNOWN", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "-", "lie2": None, "lie2_floor": None, "a_to_score": a_over05, "b_to_score": b_over05, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": None, "b_2plus": None, "both": (n_tts[3] if n_tts and len(n_tts) >= 4 else None), "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes, "a_3plus": None, "b_3plus": None, "added_3plus": None, "expected_over25": None, "added_flag": "missing", "both_agree": "unknown", "lie_note": "unknown", "clean_source": clean_source, "do_not": "Everything"}}
     # ---- THE PICK (one row) ----
     if c1_open and c2_open:
         pick, do_not = "Both Score", "Winner, Over 2.5, Margin, Only Home, Only Away"
-        shape, shape_total = "Both match", "Both sides score — do NOT bet winner / Over 2.5 / margin"
+        shape, shape_total = "Both match", "Both sides score"
         main_key, main_pct = "both_score", (n_tts[3] if n_tts and len(n_tts) >= 4 else (n_gg[0] if n_gg else None))
     elif c2_open and not c1_open:
         pick, do_not = "Away win, Away Over 1.5", "Both Score, Home win, Over 2.5, Margin"
@@ -381,7 +381,7 @@ def compute_agreement(facts):
         main_key, main_pct = "home_win_home_over15", (n1x2[0] if n1x2 else None)
     else:
         pick, do_not = "No bet", "Everything"
-        shape, shape_total = "Neither OPEN", "No connection OPEN — no pick"
+        shape, shape_total = "Neither OPEN", "No connection OPEN"
         main_key, main_pct = "no_bet", None
     # ---- CONFIRM ONLY (never changes pick) ----
     both_tts = n_tts[3] if n_tts and len(n_tts) >= 4 else None
@@ -423,7 +423,7 @@ def compute_agreement(facts):
     lie_note = ("LIE — Over 2.5 below floor (pick unchanged)" if lie2 else "No lie — Over 2.5 above floor") if lie2_floor is not None else "Floor unknown — Lead-by-2 or Both missing"
     # Keep old keys the card / storage already use. verdict = THE PICK (not BEST/LEAN).
     verdict = pick
-    picks = [f"THE PICK: {pick} — Do NOT bet: {do_not}"]
+    picks = [f"THE PICK: {pick}"]
     picks.append(f"Conn1 A scores vs B concedes: A Over 0.5 {_pct(a_over05)}% vs B concedes {_pct(b_concedes)}% = {conn1}")
     picks.append(f"Conn2 B scores vs A concedes: B Over 0.5 {_pct(b_over05)}% vs A concedes {_pct(a_concedes)}% = {conn2}")
     picks.append(f"Confirm — Both agree: {both_agree} (Teams Both {_pct(both_tts)}%, GG {_pct(gg_yes)}%) · {cs_note}")
@@ -445,12 +445,12 @@ def compute_agreement(facts):
         "lie_2": int(bool(lie2)), "lie2": lie2, "lie2_floor": lie2_floor,
         "joint_survives_split": True, "joint_split_reasons": [],
         "predicted_shape": shape, "shape": shape, "shape_total": shape_total,
-        "margin_pred": "Do NOT bet margin — v4 pick is one row only", "has_winning_margin": bool(facts.get("odds_winning_margin")),
+        "margin_pred": "-", "has_winning_margin": bool(facts.get("odds_winning_margin")),
         "strongest": main_pct, "stronger_side": pick,
         "main_pick_label": picks[0] if picks else "", "main_pick_decision": verdict, "main_pick_pct": main_pct,
         "main_pick_key": main_key,
-        "picks": picks, "decision_reason": f"{pick} — Conn1 {conn1}, Conn2 {conn2}. Do NOT bet: {do_not}.",
-        "sections": {"a_state": conn1, "b_state": conn2, "joint_state": pick, "conn1": conn1, "conn2": conn2, "shape": shape, "shape_total": shape_total, "margin_pred": "Do NOT bet margin — v4 pick is one row only", "lie2": lie2, "lie2_floor": lie2_floor,
+        "picks": picks, "decision_reason": f"{pick} — Conn1 {conn1}, Conn2 {conn2}.",
+        "sections": {"a_state": conn1, "b_state": conn2, "joint_state": pick, "conn1": conn1, "conn2": conn2, "shape": shape, "shape_total": shape_total, "margin_pred": "-", "lie2": lie2, "lie2_floor": lie2_floor,
           "a_to_score": a_to_score, "b_to_score": b_to_score, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": a_2plus, "b_2plus": b_2plus, "both": both_tts,
           "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes,
           "a_3plus": a_3plus, "b_3plus": b_3plus, "added_3plus": added_3plus, "expected_over25": expected_over25, "added_flag": added_flag,
