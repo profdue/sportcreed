@@ -529,8 +529,10 @@ with tab_perf:
             st.write("Joint: " + ", ".join([f"{k} {v}" for k,v in _j.most_common()]))
         st.caption("Per-match cards live in Pending only. Performance is counts, not a second list.")
         _logged = [m for m in _all if m.get("actual_home_goals") is not None and m.get("actual_away_goals") is not None]
-        st.markdown(f"**Logged actuals:** {len(_logged)} / {len(_all)} matches have an actual score entered in Pending.")
+        # Only show the actuals block AFTER you log at least one actual in Pending.
+        # When 0 are logged, Performance is prediction counts only — no actuals line at all.
         if _logged:
+            st.markdown(f"**Logged actuals:** {len(_logged)} / {len(_all)} matches have an actual score entered in Pending.")
             st.markdown("**Predicted vs Actual (log only — never feeds the logic)**")
             for m in _logged:
                 st.write(f"{m.get('home_team')} {m.get('actual_home_goals')} — {m.get('actual_away_goals')} {m.get('away_team')}  ·  Predicted: {m.get('predicted_shape')}  ·  Verdict: {m.get('decision') or m.get('verdict')}")
