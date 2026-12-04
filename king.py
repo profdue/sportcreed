@@ -145,7 +145,13 @@ def parse_filter_data(text):
     facts["odds_half1"] = _find_odds(t, [r"1st Half.{0,80}?Over 0\.5.{0,80}?(\d+\.\d+.+?\d+\.\d+)"])
     facts["odds_half2"] = _find_odds(t, [r"2nd Half.{0,80}?Over 0\.5.{0,80}?(\d+\.\d+.+?\d+\.\d+)"])
     facts["odds_winning_margin"] = _find_odds(t, [r"Winning Margin.{0,500}?(\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+)"])
-    facts["kickoff_date"] = ""
+    # League: 'Football / France Ligue 3 / SM Caen vs AS Cannes' -> 'France Ligue 3'
+    lm = re.search(r"Football\s*/\s*(.+?)\s*/\s*[A-Z][A-Za-z .'-]+\s+vs\s+[A-Z][A-Za-z .'-]+", t)
+    facts["league"] = lm.group(1).strip() if lm else ""
+    # Kickoff: 'Thursday 03/12 20:45' -> date 03/12, time 20:45
+    km = re.search(r"(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+(\d{2}/\d{2})\s+(\d{2}:\d{2})", t)
+    facts["kickoff_date"] = km.group(2) if km else ""
+    facts["kickoff_time"] = km.group(3) if km else ""
     return facts
 
 # ---------------- LOGIC ONLY — this is the only part replaced ----------------
@@ -292,7 +298,7 @@ def save_match(facts, filt, raw):
     url, key = _supabase_cfg()
     row = {"home_team": facts.get("home_team"), "away_team": facts.get("away_team"),
            "league": facts.get("league") or "", "kickoff_date": facts.get("kickoff_date") or "",
-           "kickoff_time": "", "branch": filt.get("verdict"), "a_state": filt.get("a_state"),
+           "kickoff_time": facts.get("kickoff_time") or "", "branch": filt.get("verdict"), "a_state": filt.get("a_state"),
            "b_state": filt.get("b_state"), "joint_state": filt.get("joint_state"),
            "lie_2": int(filt.get("lie_2") or 0), "predicted_shape": filt.get("predicted_shape"),
            "raw_paste": (raw or "")[:8000], "decision": filt.get("decision"),
@@ -453,7 +459,7 @@ with tab_pending:
 
 with tab_perf:
     st.markdown("### Performance — prematch only")
-    st.caption("Counts of what the logic predicted. No results, no win/loss, no settled — prematch only.")
+    st.caption("Counts of what the logic PREDICTED from prematch odds. No actual result is used here. Pending = the list, Performance = the summary of the same list.")
     _all = load_matches(pending_only=False)
     if not _all:
         st.info("No saved matches yet.")
@@ -477,10 +483,7 @@ with tab_perf:
             st.write("A: " + ", ".join([f"{k} {v}" for k,v in _a.most_common()]))
             st.write("B: " + ", ".join([f"{k} {v}" for k,v in _b.most_common()]))
             st.write("Joint: " + ", ".join([f"{k} {v}" for k,v in _j.most_common()]))
-        st.markdown("### Per-match cards")
-        for m in _all:
-            _f = _filt_from_db_row(m)
-            st.markdown(_card_html(m, _f, settled=False), unsafe_allow_html=True)
+        st.caption("Per-match cards live in Pending only. Performance is counts, not a second list.")
 
 with tab_lab:
     st.markdown("### Lab — test without saving")
