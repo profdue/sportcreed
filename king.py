@@ -377,7 +377,15 @@ def parse_filter_data(text):
 # B Over 0.5, A concedes (=100%-A Clean Sheet Yes).
 # Connection 1 = A scores vs B concedes. Connection 2 = B scores vs A concedes.
 # OPEN = both numbers 60%+. COIN FLIP = one/both 50-59%. CLOSED = one/both <50%.
-# Both OPEN -> Both Score + Under 3.5 (ONE pick, one shape: Both by 1).
+# Both OPEN -> ONE pick, never two glued together. The code COMPARES:
+#   Both Score alone  vs  Over/Under - Under 3.5 alone.
+# Under wins ONLY when all three hold (Levski shape): Teams to Score - Both teams
+#   < 50% (market does not favour Both), Over/Under - Under 3.5 >= 70% (total is
+#   strongly low), Home Team Goals 3+ + Away Team Goals 3+ <= 30% (neither side
+#   built to run up the total). Otherwise Both Score alone (Al-Khaleej shape:
+#   Both favoured, Under only 60.8%, Added 3+ 42.2%). Thresholds are the
+#   contrast between those two matches, not proven — they are stated here so
+#   they can be challenged.
 # Only Conn2 OPEN -> Away win, Away Over 1.5.
 # Only Conn1 OPEN -> Home win, Home Over 1.5. Neither OPEN -> No bet.
 # Confirm checks (do NOT change pick): Both-markets agreement, Added 3+ table, Floor/No-Lie.
@@ -424,9 +432,22 @@ def compute_agreement(facts):
         return {"decision": "NO BET", "verdict": "No bet", "branch": "No bet", "a_state": "UNKNOWN", "b_state": "UNKNOWN", "joint_state": "No bet", "conn1": "UNKNOWN", "conn2": "UNKNOWN", "a_to_score": a_over05, "b_to_score": b_over05, "a_2plus": None, "b_2plus": None, "both": (n_tts[3] if n_tts and len(n_tts) >= 4 else None), "only_home": None, "only_away": None, "none_p": None, "over25": (n_over25[0] if n_over25 else None), "lead2_yes": (n_lead2[0] if n_lead2 else None), "lead2_home": None, "lead2_away": None, "lie_2": 0, "lie2": None, "lie2_floor": None, "joint_survives_split": False, "joint_split_reasons": [], "predicted_shape": "Missing market", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "-", "has_winning_margin": False, "strongest": None, "stronger_side": "No bet", "main_pick_label": _picks_missing[0], "main_pick_decision": "No bet", "main_pick_pct": None, "main_pick_key": "no_bet_missing", "picks": _picks_missing, "decision_reason": "Missing: " + ", ".join(missing), "sections": {"a_state": "UNKNOWN", "b_state": "UNKNOWN", "joint_state": "No bet", "conn1": "UNKNOWN", "conn2": "UNKNOWN", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "-", "lie2": None, "lie2_floor": None, "a_to_score": a_over05, "b_to_score": b_over05, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": None, "b_2plus": None, "both": (n_tts[3] if n_tts and len(n_tts) >= 4 else None), "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes, "a_3plus": None, "b_3plus": None, "added_3plus": None, "expected_over25": None, "added_flag": "missing", "both_agree": "unknown", "lie_note": "unknown", "clean_source": clean_source, "do_not": "Everything"}}
     # ---- THE PICK (one row) ----
     if c1_open and c2_open:
-        pick, do_not = "Both Score + Under 3.5", "Winner, Over 2.5, Margin, Only Home, Only Away"
-        shape, shape_total = "Both match", "Both sides score — Both by 1 → Under 3.5"
-        main_key, main_pct = "both_score_under35", (n_tts[3] if n_tts and len(n_tts) >= 4 else (n_gg[0] if n_gg else None))
+        # Compare, never glue. _under35 / Added 3+ computed in the confirm block
+        # below — recompute here from the same normalized markets so the pick
+        # decision uses the same numbers as the confirms.
+        _u35_pre = (1 - n_over35[0]) if n_over35 else None
+        _a3_pre = (n_exact_a[3] + n_exact_b[3]) if (n_exact_a and n_exact_b and len(n_exact_a) >= 4 and len(n_exact_b) >= 4) else None
+        _both_pre = n_tts[3] if n_tts and len(n_tts) >= 4 else None
+        _under_wins = (_both_pre is not None and _u35_pre is not None and _a3_pre is not None
+                       and _both_pre < 0.50 and _u35_pre >= 0.70 and _a3_pre <= 0.30)
+        if _under_wins:
+            pick, do_not = "Under 3.5", "Winner, Both Score, Over 2.5, Margin, Only Home, Only Away"
+            shape, shape_total = "Under match", "Total 3 or less — Both market does not favour Both, total is strongly low"
+            main_key, main_pct = "under35", _u35_pre
+        else:
+            pick, do_not = "Both Score", "Winner, Over 2.5, Margin, Only Home, Only Away"
+            shape, shape_total = "Both match", "Both sides score"
+            main_key, main_pct = "both_score", _both_pre if _both_pre is not None else (n_gg[0] if n_gg else None)
     elif c2_open and not c1_open:
         pick, do_not = "Away win, Away Over 1.5", "Both Score, Home win, Over 2.5, Margin"
         shape, shape_total = "One side only — Away", "Only Connection 2 OPEN — Away scores, Home does not"
@@ -485,8 +506,8 @@ def compute_agreement(facts):
     picks.append(f"Confirm — Home Team Goals 3+ + Away Team Goals 3+ = {_pct(added_3plus)}% → table Over/Under — Over 2.5 ~{_pct(expected_over25)}% vs Sporty Over/Under — Over 2.5 {_pct(over25)}% — {added_flag}")
     _over35 = (n_over35[0] if n_over35 else None)
     _under35 = (1 - _over35) if _over35 is not None else None
-    if pick == "Both Score + Under 3.5":
-        picks.append(f"Confirm — Over/Under — Under 3.5: Sporty {_pct(_under35)}% (Over/Under — Over 3.5 {_pct(_over35)}%) · Both by 1 shape — total 2 or 3, not 4+")
+    if pick == "Under 3.5":
+        picks.append(f"Confirm — Over/Under — Under 3.5: Sporty {_pct(_under35)}% (Over/Under — Over 3.5 {_pct(_over35)}%) · This IS the pick — Teams to Score — Both teams {_pct(both_tts)}% below 50%, Added 3+ {_pct(added_3plus)}% low")
     elif _under35 is not None:
         picks.append(f"Confirm — Over/Under — Under 3.5: Sporty {_pct(_under35)}% — not part of this pick")
     picks.append(f"Confirm — Floor (Any Team to lead by 2 Goals at any time — Yes + Teams to Score — Both teams − 100%) {_pct(lie2_floor)}% — {lie_note} · Concedes source: {clean_source}")
