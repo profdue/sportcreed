@@ -473,7 +473,8 @@ with tab_new:
                 st.rerun()
 with tab_pending:
     st.markdown("### Pending matches (from Supabase king_matches — prematch only)")
-    pending = load_matches(pending_only=True)
+    st.caption("Only matches with NO actual score yet. Once you save an actual score, the match leaves Pending and moves to Performance.")
+    pending = [m for m in load_matches(pending_only=True) if m.get("actual_home_goals") is None or m.get("actual_away_goals") is None]
     if pending:
         if st.button("Remove duplicate rows — keep newest per fixture", key="dedup_pending"):
             _seen = {}; _dups = []
@@ -503,7 +504,7 @@ with tab_pending:
 
 with tab_perf:
     st.markdown("### Performance — prematch only")
-    st.caption("Only matches with an actual score entered in Pending appear here. No actual = still Pending, not Performance.")
+    st.caption("Matches that left Pending because an actual score was entered. Pending = no actual yet, Performance = actual entered.")
     _all = load_matches(pending_only=False)
     # YOUR RULE: Performance = only matches with an actual score. Pending (no actual) never appears here.
     _all = [m for m in _all if m.get("actual_home_goals") is not None and m.get("actual_away_goals") is not None]
