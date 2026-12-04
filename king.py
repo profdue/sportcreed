@@ -1,7 +1,7 @@
 
 """
 king.py — Prematch only.
-Logic v4 LOCKED — THE PICK: 4 numbers -> 2 connections -> 1 pick.
+Logic SOCCERSTATKING LOGIC — Tight 70s = BTTS. 50s number = Under 3.5. Neither = No Bet.
 No BEST. No LEAN. No NO BET counting. One question: Can both sides score?
 Rule: Anything you cannot explain with prematch data alone is not a logic for prediction.
 No final score. No goal times. No held/broke. No settled.
@@ -371,34 +371,28 @@ def parse_filter_data(text):
     facts["kickoff_time"] = km.group(3) if km else ""
     return facts
 
-# ---------------- LOGIC ONLY — v4 LOCKED: THE PICK ----------------
-# One question. One pick. Every match. Can both sides score?
-# 4 numbers only decide: A Over 0.5, B concedes (=100%-B Clean Sheet Yes),
-# B Over 0.5, A concedes (=100%-A Clean Sheet Yes).
-# Connection 1 = A scores vs B concedes. Connection 2 = B scores vs A concedes.
-# OPEN = both numbers 60%+. COIN FLIP = one/both 50-59%. CLOSED = one/both <50%.
-# Both OPEN -> ONE pick, never two glued together. The code COMPARES:
-#   Both Score alone  vs  Over/Under - Under 3.5 alone.
-# Under wins ONLY when all three hold (Levski shape): Teams to Score - Both teams
-#   < 50% (market does not favour Both), Over/Under - Under 3.5 >= 70% (total is
-#   strongly low), Home Team Goals 3+ + Away Team Goals 3+ <= 30% (neither side
-#   built to run up the total). Otherwise Both Score alone (Al-Khaleej shape:
-#   Both favoured, Under only 60.8%, Added 3+ 42.2%). Thresholds are the
-#   contrast between those two matches, not proven — they are stated here so
-#   they can be challenged.
-# Only Conn2 OPEN -> Away win, Away Over 1.5.
-# Only Conn1 OPEN -> Home win, Home Over 1.5. Neither OPEN -> No bet.
-# LABEL (not a pick, not a combination, does not mean + anything):
-# when the pick is Both Score, attach the label "Both, by 1".
-# Confirm checks (do NOT change pick): Both-markets agreement, Added 3+ table, Floor/No-Lie.
-def _conn_state(x, y):
-    if x is None or y is None: return "UNKNOWN"
-    if x >= 0.60 and y >= 0.60: return "OPEN"
-    if x < 0.50 or y < 0.50: return "CLOSED"
-    return "COIN FLIP"
-
+# ---------------- LOGIC ONLY — SOCCERSTATKING LOGIC — BREAKDOWN (LOCKED) ----------------
+# Prematch only. No result, no score, no goal time goes back into logic. Log is separate.
+# Step 1 — 4 numbers, normalized, as ONE set. Never pairs. Never handpick.
+#   A to score = A Over 0.5 | B to score = B Over 0.5
+#   A concedes = 100% - A Clean Sheet Yes | B concedes = 100% - B Clean Sheet Yes
+#   Normalize first: Implied = 1 / odd, Normalized = Implied / Sum.
+# Step 2 — Shape from the range of all 4: TIGHT = all 4 clustered, SPLIT = 2 high + 2 low, MIXED = neither.
+# Step 3 — Rules, checked in order:
+#   Rule 1 — TIGHT 70s = BTTS: all 4 in 70% to 80% (no number below 70%, no number above 81%).
+#     Proved: Jazira 75.7/76.6/73.9/73.2 -> 2-1, Varbergs 74.7/73.8/71.4/72.2 -> 1-1,
+#     Wahda 73.1/80.5/77.3/70.6 -> 1-2, Ahli 78.6/73.5/70.7/75.7 -> 1-1. 4/4 BTTS.
+#   Rule 2 — 50s NUMBER = UNDER 3.5: any number in the 50s, especially below 60%.
+#     Proved: Hilal, Juventus, East Bengal (58.1% alone is the tell).
+#   Rule 3 — 2 NUMBERS BELOW 65% = UNDER 3.5: counted Rule 2. 5/5 Under 3.5, only 3/5 Under 2.5,
+#     so the pick stops at Under 3.5 — never Under 2.5 from this logic.
+#   Rule 4 — SPLIT 90s + 50s = UNDER 3.5: already caught by Rule 2/Rule 3. The 90s do not make it Over.
+# Step 4 — NOT rules: Count >=75% = Over 2.5 is NOT a rule. All 4 >=75% = Over 2.5 has 0 matches to prove it.
+# Step 5 — Verdict: Rule 1 -> BTTS | Rule 2/3 -> UNDER 3.5 | Neither -> NO BET.
+# LABEL (not a pick, not a combination, does not mean + anything): when the pick is BTTS, attach "Both, by 1".
+# Old v4 OPEN / COIN FLIP / CLOSED connection logic is REPLACED and is no longer the logic.
 def compute_agreement(facts):
-    # Normalize every market first. Never raw. Never highest implied. Never average A and B.
+    # Normalize every market first. Never raw. Never average A and B.
     n1x2 = _norm(facts.get("odds_1x2")) if facts.get("odds_1x2") else None
     n_over25 = _norm(facts.get("odds_over25")) if facts.get("odds_over25") else None
     n_over35 = _norm(facts.get("odds_over35")) if facts.get("odds_over35") else None
@@ -411,126 +405,87 @@ def compute_agreement(facts):
     n_clean_b = _norm(facts.get("odds_clean_b")) if facts.get("odds_clean_b") else None
     n_o05_a = _norm(facts.get("odds_over05_a")) if facts.get("odds_over05_a") else None
     n_o05_b = _norm(facts.get("odds_over05_b")) if facts.get("odds_over05_b") else None
-    # ---- THE 4 NUMBERS ----
-    # A Over 0.5: parsed Team Over 0.5 if present, else 1 - Exact 0 (same event).
+    # ---- THE 4 NUMBERS (one set) ----
     a_over05 = (n_o05_a[0] if n_o05_a else None) or ((1 - n_exact_a[0]) if n_exact_a else None)
     b_over05 = (n_o05_b[0] if n_o05_b else None) or ((1 - n_exact_b[0]) if n_exact_b else None)
-    # Concedes: 100% - Clean Sheet Yes. Fail-closed: if Clean Sheet
-    # market is missing, concedes = None, pick = No bet (market missing).
-    # Never guess concedes from another market.
     a_clean_yes = n_clean_a[0] if n_clean_a else None
     b_clean_yes = n_clean_b[0] if n_clean_b else None
     a_concedes = (1 - a_clean_yes) if a_clean_yes is not None else None
     b_concedes = (1 - b_clean_yes) if b_clean_yes is not None else None
     clean_source = "Home Team Clean Sheet / Away Team Clean Sheet" if (a_clean_yes is not None and b_clean_yes is not None) else "Home Team Clean Sheet / Away Team Clean Sheet missing — parser refused to guess"
-    # ---- THE 2 CONNECTIONS ----
-    conn1 = _conn_state(a_over05, b_concedes)
-    conn2 = _conn_state(b_over05, a_concedes)
-    c1_open = conn1 == "OPEN"; c2_open = conn2 == "OPEN"
-    # ---- FAIL-CLOSED: any of the 4 numbers missing = No bet, not a guess ----
-    if None in (a_over05, b_over05, a_concedes, b_concedes):
-        missing = [n for n, v in [("Home Team Goals to score (Home Team Goals 0)", a_over05), ("Away Team Goals to score (Away Team Goals 0)", b_over05), ("Home Team Clean Sheet concedes (Home Team Clean Sheet Yes)", a_concedes), ("Away Team Clean Sheet concedes (Away Team Clean Sheet Yes)", b_concedes)] if v is None]
-        _picks_missing = [f"THE PICK: No bet — market missing — Missing: {', '.join(missing)}. Parser refused to guess."]
-        return {"decision": "NO BET", "verdict": "No bet", "branch": "No bet", "a_state": "UNKNOWN", "b_state": "UNKNOWN", "joint_state": "No bet", "conn1": "UNKNOWN", "conn2": "UNKNOWN", "a_to_score": a_over05, "b_to_score": b_over05, "a_2plus": None, "b_2plus": None, "both": (n_tts[3] if n_tts and len(n_tts) >= 4 else None), "only_home": None, "only_away": None, "none_p": None, "over25": (n_over25[0] if n_over25 else None), "lead2_yes": (n_lead2[0] if n_lead2 else None), "lead2_home": None, "lead2_away": None, "lie_2": 0, "lie2": None, "lie2_floor": None, "joint_survives_split": False, "joint_split_reasons": [], "predicted_shape": "Missing market", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "-", "has_winning_margin": False, "strongest": None, "stronger_side": "No bet", "main_pick_label": _picks_missing[0], "main_pick_decision": "No bet", "main_pick_pct": None, "main_pick_key": "no_bet_missing", "picks": _picks_missing, "decision_reason": "Missing: " + ", ".join(missing), "sections": {"a_state": "UNKNOWN", "b_state": "UNKNOWN", "joint_state": "No bet", "conn1": "UNKNOWN", "conn2": "UNKNOWN", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "-", "lie2": None, "lie2_floor": None, "a_to_score": a_over05, "b_to_score": b_over05, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": None, "b_2plus": None, "both": (n_tts[3] if n_tts and len(n_tts) >= 4 else None), "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes, "a_3plus": None, "b_3plus": None, "added_3plus": None, "expected_over25": None, "added_flag": "missing", "both_agree": "unknown", "lie_note": "unknown", "clean_source": clean_source, "do_not": "Everything"}}
-    # ---- THE PICK (one row) ----
-    if c1_open and c2_open:
-        # Compare, never glue. _under35 / Added 3+ computed in the confirm block
-        # below — recompute here from the same normalized markets so the pick
-        # decision uses the same numbers as the confirms.
-        _u35_pre = (1 - n_over35[0]) if n_over35 else None
-        _a3_pre = (n_exact_a[3] + n_exact_b[3]) if (n_exact_a and n_exact_b and len(n_exact_a) >= 4 and len(n_exact_b) >= 4) else None
-        _both_pre = n_tts[3] if n_tts and len(n_tts) >= 4 else None
-        _under_wins = (_both_pre is not None and _u35_pre is not None and _a3_pre is not None
-                       and _both_pre < 0.50 and _u35_pre >= 0.70 and _a3_pre <= 0.30)
-        if _under_wins:
-            pick, do_not = "Under 3.5", "Winner, Both Score, Over 2.5, Margin, Only Home, Only Away"
-            shape, shape_total = "Under match", "Total 3 or less — Both market does not favour Both, total is strongly low"
-            main_key, main_pct = "under35", _u35_pre
-        else:
-            pick, do_not = "Both Score", "Winner, Over 2.5, Margin, Only Home, Only Away"
-            shape, shape_total = "Both match", "Both sides score"
-            main_key, main_pct = "both_score", _both_pre if _both_pre is not None else (n_gg[0] if n_gg else None)
-    elif c2_open and not c1_open:
-        pick, do_not = "Away win, Away Over 1.5", "Both Score, Home win, Over 2.5, Margin"
-        shape, shape_total = "One side only — Away", "Only Connection 2 OPEN — Away scores, Home does not"
-        main_key, main_pct = "away_win_away_over15", (n1x2[2] if n1x2 and len(n1x2) >= 3 else None)
-    elif c1_open and not c2_open:
-        pick, do_not = "Home win, Home Over 1.5", "Both Score, Away win, Over 2.5, Margin"
-        shape, shape_total = "One side only — Home", "Only Connection 1 OPEN — Home scores, Away does not"
-        main_key, main_pct = "home_win_home_over15", (n1x2[0] if n1x2 else None)
-    else:
-        pick, do_not = "No bet", "Everything"
-        shape, shape_total = "Neither OPEN", "No connection OPEN"
-        main_key, main_pct = "no_bet", None
-    # ---- CONFIRM ONLY (never changes pick) ----
-    both_tts = n_tts[3] if n_tts and len(n_tts) >= 4 else None
-    gg_yes = n_gg[0] if n_gg else None
-    # Correct Score heading exists in the PDF but its block is empty — no scorelines,
-    # no odds. It is NOT parsed, NOT used, and NOT shown on the card. No proxy.
-    # Both agree is judged on the two parsed markets only: Teams to Score + GG/NG.
-    cs_both = None
-    both_vals = [v for v in [both_tts, gg_yes] if v is not None]
-    if len(both_vals) >= 2:
-        spread = max(both_vals) - min(both_vals)
-        both_agree = "clean" if spread <= 0.05 else ("disputed — one market 20%+ away" if spread >= 0.20 else "split — check")
-    else:
-        both_agree, spread = "unknown — Both markets missing", None
-    # Added 3+ check: Added = Home Team Goals 3+ + Away Team Goals 3+. Table from v4 record.
-    a_3plus = n_exact_a[3] if n_exact_a and len(n_exact_a) >= 4 else None
-    b_3plus = n_exact_b[3] if n_exact_b and len(n_exact_b) >= 4 else None
-    added_3plus = (a_3plus + b_3plus) if (a_3plus is not None and b_3plus is not None) else None
-    over25 = n_over25[0] if n_over25 else None
-    # Expected Over 2.5 from Added table (linear interp between anchor points).
-    added_table = [(0.235, 0.42), (0.309, 0.49), (0.335, 0.52), (0.355, 0.54), (0.556, 0.67)]
-    expected_over25 = None
-    if added_3plus is not None:
-        if added_3plus <= added_table[0][0]: expected_over25 = added_table[0][1]
-        elif added_3plus >= added_table[-1][0]: expected_over25 = added_table[-1][1]
-        else:
-            for (x0, y0), (x1, y1) in zip(added_table, added_table[1:]):
-                if x0 <= added_3plus <= x1:
-                    expected_over25 = y0 + (y1 - y0) * (added_3plus - x0) / (x1 - x0 or 1); break
-    added_flag = "pass"
-    if expected_over25 is not None and over25 is not None and abs(over25 - expected_over25) > 0.08:
-        added_flag = "flag — Sporty Over 2.5 far from Added 3+ table (pick unchanged)"
-    # Floor check — No Lie: Floor = P(Any Team to lead by 2 Goals at any time - Yes) + P(Teams to Score - Both teams) - 100%.
-    lead2_yes = n_lead2[0] if n_lead2 else None
-    both_for_floor = both_tts if both_tts is not None else gg_yes
-    lie2_floor = (lead2_yes + both_for_floor - 1.0) if (lead2_yes is not None and both_for_floor is not None) else None
-    lie2 = bool(lie2_floor is not None and over25 is not None and over25 < lie2_floor)
-    lie_note = ("LIE — Over/Under — Over 2.5 below floor (pick unchanged)" if lie2 else "No lie — Over/Under — Over 2.5 above floor") if lie2_floor is not None else "Floor unknown — Any Team to lead by 2 Goals at any time or Teams to Score — Both teams missing"
-    # Keep old keys the card / storage already use. verdict = THE PICK (not BEST/LEAN).
-    verdict = pick
-    picks = [f"THE PICK: {pick}"]
-    # Label only: "Both, by 1" when BTTS triggers. Not a pick, not a combination, does not mean + anything.
-    shape_label = "Both, by 1" if pick == "Both Score" else None
-    if shape_label:
-        picks.append(f"Label: {shape_label} — label only, not a pick, not a combination.")
-    picks.append(f"Conn1: Home Team Goals to score {_pct(a_over05)}% vs Away Team Clean Sheet concedes (100% - Yes) {_pct(b_concedes)}% = {conn1}")
-    picks.append(f"Conn2: Away Team Goals to score {_pct(b_over05)}% vs Home Team Clean Sheet concedes (100% - Yes) {_pct(a_concedes)}% = {conn2}")
-    picks.append(f"Confirm — Both agree: {both_agree} (Teams to Score — Both teams {_pct(both_tts)}%, GG/NG — Yes {_pct(gg_yes)}%)")
-    picks.append(f"Confirm — Home Team Goals 3+ + Away Team Goals 3+ = {_pct(added_3plus)}% → table Over/Under — Over 2.5 ~{_pct(expected_over25)}% vs Sporty Over/Under — Over 2.5 {_pct(over25)}% — {added_flag}")
-    _over35 = (n_over35[0] if n_over35 else None)
-    _under35 = (1 - _over35) if _over35 is not None else None
-    if pick == "Under 3.5":
-        picks.append(f"Confirm — Over/Under — Under 3.5: Sporty {_pct(_under35)}% (Over/Under — Over 3.5 {_pct(_over35)}%) · This IS the pick — Teams to Score — Both teams {_pct(both_tts)}% below 50%, Added 3+ {_pct(added_3plus)}% low")
-    elif _under35 is not None:
-        picks.append(f"Confirm — Over/Under — Under 3.5: Sporty {_pct(_under35)}% — not part of this pick")
-    picks.append(f"Confirm — Floor (Any Team to lead by 2 Goals at any time — Yes + Teams to Score — Both teams − 100%) {_pct(lie2_floor)}% — {lie_note} · Concedes source: {clean_source}")
     a_to_score, b_to_score = a_over05, b_over05
     a_2plus = (n_exact_a[2] + n_exact_a[3]) if n_exact_a and len(n_exact_a) >= 4 else None
     b_2plus = (n_exact_b[2] + n_exact_b[3]) if n_exact_b and len(n_exact_b) >= 4 else None
+    both_tts = n_tts[3] if n_tts and len(n_tts) >= 4 else None
+    gg_yes = n_gg[0] if n_gg else None
+    over25 = n_over25[0] if n_over25 else None
+    over35 = n_over35[0] if n_over35 else None
+    under35 = (1 - over35) if over35 is not None else None
+    lead2_yes = n_lead2[0] if n_lead2 else None
+    a_3plus = n_exact_a[3] if n_exact_a and len(n_exact_a) >= 4 else None
+    b_3plus = n_exact_b[3] if n_exact_b and len(n_exact_b) >= 4 else None
+    added_3plus = (a_3plus + b_3plus) if (a_3plus is not None and b_3plus is not None) else None
+    nums = [a_over05, b_over05, a_concedes, b_concedes]
+    nums_txt = f"A to score {_pct(a_over05)}%, B to score {_pct(b_over05)}%, A concedes {_pct(a_concedes)}%, B concedes {_pct(b_concedes)}%"
+    # ---- FAIL-CLOSED: any of the 4 numbers missing = No bet, not a guess ----
+    if None in nums:
+        missing = [n for n, v in [("A to score (A Over 0.5 / Home Team Goals 0)", a_over05), ("B to score (B Over 0.5 / Away Team Goals 0)", b_over05), ("A concedes (Home Team Clean Sheet Yes)", a_concedes), ("B concedes (Away Team Clean Sheet Yes)", b_concedes)] if v is None]
+        picks_missing = [f"THE PICK: No bet — market missing — Missing: {', '.join(missing)}. Parser refused to guess."]
+        return {"decision": "NO BET", "verdict": "No bet", "branch": "No bet", "a_state": "MIXED", "b_state": "MIXED", "joint_state": "No bet", "conn1": "MIXED", "conn2": "MIXED", "a_to_score": a_to_score, "b_to_score": b_to_score, "a_2plus": a_2plus, "b_2plus": b_2plus, "both": both_tts, "only_home": (n_tts[1] if n_tts and len(n_tts) >= 4 else None), "only_away": (n_tts[2] if n_tts and len(n_tts) >= 4 else None), "none_p": (n_tts[0] if n_tts and len(n_tts) >= 4 else None), "over25": over25, "lead2_yes": lead2_yes, "lead2_home": None, "lead2_away": None, "lie_2": 0, "lie2": None, "lie2_floor": None, "joint_survives_split": False, "joint_split_reasons": [], "predicted_shape": "Missing market", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "label": None, "margin_pred": "-", "has_winning_margin": False, "strongest": None, "stronger_side": "No bet", "main_pick_label": picks_missing[0], "main_pick_decision": "No bet", "main_pick_pct": None, "main_pick_key": "no_bet_missing", "picks": picks_missing, "decision_reason": "Missing: " + ", ".join(missing), "sections": {"a_state": "MIXED", "b_state": "MIXED", "joint_state": "No bet", "conn1": "MIXED", "conn2": "MIXED", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "-", "lie2": None, "lie2_floor": None, "a_to_score": a_to_score, "b_to_score": b_to_score, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": a_2plus, "b_2plus": b_2plus, "both": both_tts, "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes, "a_3plus": a_3plus, "b_3plus": b_3plus, "added_3plus": added_3plus, "expected_over25": None, "added_flag": "missing", "both_agree": "unknown", "lie_note": "unknown", "clean_source": clean_source, "do_not": "Everything", "label": None, "rule": "Missing market", "four_numbers": nums}}
+    # ---- SHAPE from the range of all 4 ----
+    lo, hi = min(nums), max(nums)
+    spread = hi - lo
+    if all(0.70 <= v <= 0.81 for v in nums):
+        shape = "TIGHT 70s"
+    elif sum(1 for v in nums if v >= 0.90) >= 2 and sum(1 for v in nums if 0.50 <= v < 0.60) >= 2:
+        shape = "SPLIT 90s + 50s"
+    elif spread >= 0.25:
+        shape = "SPLIT"
+    elif spread <= 0.10:
+        shape = "TIGHT"
+    else:
+        shape = "MIXED"
+    # ---- THE PICK — rules in order ----
+    n_below_65 = sum(1 for v in nums if v < 0.65)
+    n_in_50s = sum(1 for v in nums if 0.50 <= v < 0.60)
+    if all(0.70 <= v <= 0.81 for v in nums):
+        # Rule 1 — TIGHT 70s = BTTS. No number below 70%, none above 81%.
+        pick, rule = "BTTS", "Rule 1 — TIGHT 70s"
+        shape, shape_total = "TIGHT 70s", f"All 4 in 70% to 81%, tight. {nums_txt}"
+        main_key, main_pct = "both_score", both_tts if both_tts is not None else gg_yes
+        do_not = "Winner, Over 2.5, Under 3.5, Margin, Only Home, Only Away"
+    elif n_in_50s >= 1 or n_below_65 >= 2:
+        # Rule 2 / Rule 3 — 50s number, or 2 numbers below 65% = UNDER 3.5. Never Under 2.5 from this logic.
+        pick, rule = "Under 3.5", "Rule 2 — 50s number" if n_in_50s >= 1 else "Rule 3 — 2 numbers below 65%"
+        if n_in_50s >= 1 and n_below_65 >= 2:
+            rule = "Rule 2 + Rule 3 — 50s number, 2 numbers below 65%"
+        shape_total = f"{rule}. {nums_txt} — total stays low."
+        main_key, main_pct = "under35", under35
+        do_not = "Winner, BTTS, Over 2.5, Margin, Only Home, Only Away"
+    else:
+        pick, rule = "No bet", "Neither — not TIGHT 70s, no 50s number, fewer than 2 numbers below 65%"
+        shape_total = f"Neither tight nor 50s / split. {nums_txt}"
+        main_key, main_pct = "no_bet", None
+        do_not = "Everything"
+    # LABEL only: "Both, by 1" when BTTS triggers. Not a pick, not a combination, does not mean + anything.
+    shape_label = "Both, by 1" if pick == "BTTS" else None
+    verdict = pick
+    picks = [f"THE PICK: {pick}"]
+    picks.append(f"4 numbers: {nums_txt}")
+    picks.append(f"{rule} — Shape: {shape} (range {_pct(lo)}% to {_pct(hi)}%, spread {_pct(spread)}%)")
+    if shape_label:
+        picks.append(f"Label: {shape_label} — label only, not a pick, not a combination.")
     return {
         "decision": "BET" if pick != "No bet" else "NO BET",
         "verdict": verdict, "branch": verdict,
-        "a_state": conn1, "b_state": conn2, "joint_state": pick,
-        "conn1": conn1, "conn2": conn2,
+        "a_state": shape, "b_state": shape, "joint_state": pick,
+        "conn1": shape, "conn2": shape,
         "a_to_score": a_to_score, "b_to_score": b_to_score, "a_2plus": a_2plus, "b_2plus": b_2plus,
         "both": both_tts, "only_home": (n_tts[1] if n_tts and len(n_tts) >= 4 else None),
         "only_away": (n_tts[2] if n_tts and len(n_tts) >= 4 else None),
         "none_p": (n_tts[0] if n_tts and len(n_tts) >= 4 else None),
         "over25": over25, "lead2_yes": lead2_yes, "lead2_home": None, "lead2_away": None,
-        "lie_2": int(bool(lie2)), "lie2": lie2, "lie2_floor": lie2_floor,
+        "lie_2": 0, "lie2": None, "lie2_floor": None,
         "joint_survives_split": True, "joint_split_reasons": [],
         "predicted_shape": shape, "shape": shape, "shape_total": shape_total,
         "label": shape_label,
@@ -538,13 +493,14 @@ def compute_agreement(facts):
         "strongest": main_pct, "stronger_side": pick,
         "main_pick_label": picks[0] if picks else "", "main_pick_decision": verdict, "main_pick_pct": main_pct,
         "main_pick_key": main_key,
-        "picks": picks, "decision_reason": f"{pick} — Conn1 {conn1}, Conn2 {conn2}.",
-        "sections": {"a_state": conn1, "b_state": conn2, "joint_state": pick, "conn1": conn1, "conn2": conn2, "shape": shape, "shape_total": shape_total, "margin_pred": "-", "lie2": lie2, "lie2_floor": lie2_floor,
+        "picks": picks, "decision_reason": f"{pick} — {rule}. {nums_txt}",
+        "sections": {"a_state": shape, "b_state": shape, "joint_state": pick, "conn1": shape, "conn2": shape, "shape": shape, "shape_total": shape_total, "margin_pred": "-", "lie2": None, "lie2_floor": None,
           "a_to_score": a_to_score, "b_to_score": b_to_score, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": a_2plus, "b_2plus": b_2plus, "both": both_tts,
           "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes,
-          "a_3plus": a_3plus, "b_3plus": b_3plus, "added_3plus": added_3plus, "expected_over25": expected_over25, "added_flag": added_flag,
-          "both_agree": both_agree, "lie_note": lie_note, "clean_source": clean_source, "do_not": do_not, "label": shape_label},
+          "a_3plus": a_3plus, "b_3plus": b_3plus, "added_3plus": added_3plus, "expected_over25": None, "added_flag": "not used — new logic uses 4 numbers only",
+          "both_agree": "not used — new logic uses 4 numbers only", "lie_note": "not used — new logic uses 4 numbers only", "clean_source": clean_source, "do_not": do_not, "label": shape_label, "rule": rule, "four_numbers": nums},
     }
+
 
 # ---------------- Storage (same shell names) ----------------
 def _as_list(v):
@@ -634,6 +590,8 @@ def _state_color(s):
     if "OPEN" in s: return "#0a7a3b"
     if s == "CLOSED": return "#b42318"
     if s == "MIXED": return "#b54708"
+    if "TIGHT" in s: return "#0a7a3b"
+    if "SPLIT" in s: return "#b42318"
     return "#475467"
 
 
@@ -721,7 +679,7 @@ def _card_html(m, filt, settled=False):
 st.set_page_config(page_title="KING", layout="wide")
 st.markdown("<style>.stApp{background:linear-gradient(180deg,#f9fafb 0%,#eef4ff 100%);} h1{color:#101828;} .stTabs [data-baseweb=\"tab\"]{font-weight:700;} div[data-testid=\"stButton\"] button{background:#6941c6;color:#fff;border:none;} div[data-testid=\"stButton\"] button:hover{background:#53389e;color:#fff;}</style>", unsafe_allow_html=True)
 st.title("KING")
-st.caption("v4 LOCKED — THE PICK. 4 numbers → 2 connections → 1 pick. Prematch only.")
+st.caption("SOCCERSTATKING LOGIC — Tight 70s = BTTS. 50s number = Under 3.5. Neither = No Bet. Prematch only.")
 tab_new, tab_pending, tab_perf, tab_lab, tab_supabase = st.tabs(["New", "Pending", "Performance", "Lab", "Supabase"])
 with tab_new:
     pdf = st.file_uploader("SportyBet PDF", type=["pdf"], label_visibility="collapsed", key="pdf_new")
