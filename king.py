@@ -384,8 +384,10 @@ def parse_filter_data(text):
 #     Wahda 73.1/80.5/77.3/70.6 -> 1-2, Ahli 78.6/73.5/70.7/75.7 -> 1-1. 4/4 BTTS.
 #   Rule 2 — 50s NUMBER = UNDER 3.5: any number in the 50s, especially below 60%.
 #     Proved: Hilal, Juventus, East Bengal (58.1% alone is the tell).
-#   Rule 3 — 2 NUMBERS BELOW 65% = UNDER 3.5: counted Rule 2. 5/5 Under 3.5, only 3/5 Under 2.5,
-#     so the pick stops at Under 3.5 — never Under 2.5 from this logic.
+#   Rule 3 — 2 NUMBERS BELOW 65% = UNDER 3.5 ONLY if at least one low is in the 50s (<60%).
+#   RED FLAG (Rubio 62.2/84.9/81.4/60.5 -> 2-3, Total 5, Over): both lows in the 60s (60-65%)
+#   AND both highs 80%+ = NOT Under. No Bet. B to score 84.9% + A concedes 81.4% is B scoring.
+#   Red Flag stays No Bet — Rubio proves Under was wrong, it does not prove Red Flag = Over.
 #   Rule 4 — SPLIT 90s + 50s = UNDER 3.5: already caught by Rule 2/Rule 3. The 90s do not make it Over.
 # Step 4 — NOT rules: Count >=75% = Over 2.5 is NOT a rule. All 4 >=75% = Over 2.5 has 0 matches to prove it.
 # Step 5 — Verdict: Rule 1 -> BTTS | Rule 2/3 -> UNDER 3.5 | Neither -> NO BET.
@@ -448,14 +450,26 @@ def compute_agreement(facts):
     # ---- THE PICK — rules in order ----
     n_below_65 = sum(1 for v in nums if v < 0.65)
     n_in_50s = sum(1 for v in nums if 0.50 <= v < 0.60)
+    lows = sorted([v for v in nums if v < 0.65])
+    highs = sorted([v for v in nums if v >= 0.65])
+    # RED FLAG (Rubio): exactly 2 lows, both in the 60s, and both highs 80%+ -> NOT Under. No Bet.
+    red_flag = (len(lows) == 2 and len(highs) == 2
+                and all(0.60 <= v < 0.65 for v in lows) and all(v >= 0.80 for v in highs))
     if all(0.70 <= v <= 0.81 for v in nums):
         # Rule 1 — TIGHT 70s = BTTS. No number below 70%, none above 81%.
         pick, rule = "BTTS", "Rule 1 — TIGHT 70s"
         shape, shape_total = "TIGHT 70s", f"All 4 in 70% to 81%, tight. {nums_txt}"
         main_key, main_pct = "both_score", both_tts if both_tts is not None else gg_yes
         do_not = "Winner, Over 2.5, Under 3.5, Margin, Only Home, Only Away"
+    elif red_flag:
+        # Red Flag beats Rule 3: 60s lows + 80s highs both sides means both teams can score.
+        pick, rule = "No bet", "RED FLAG — 60s lows + 80s highs, not Under"
+        shape, shape_total = "RED FLAG", f"RED FLAG — both lows in 60s, both highs 80%+. {nums_txt} — both sides can score, Under is wrong. No Bet."
+        main_key, main_pct = "no_bet_red_flag", None
+        do_not = "Everything"
     elif n_in_50s >= 1 or n_below_65 >= 2:
-        # Rule 2 / Rule 3 — 50s number, or 2 numbers below 65% = UNDER 3.5. Never Under 2.5 from this logic.
+        # Rule 2 / Rule 3 — 50s number, or 2 numbers below 65% with at least one in the 50s = UNDER 3.5.
+        # Never Under 2.5 from this logic.
         pick, rule = "Under 3.5", "Rule 2 — 50s number" if n_in_50s >= 1 else "Rule 3 — 2 numbers below 65%"
         if n_in_50s >= 1 and n_below_65 >= 2:
             rule = "Rule 2 + Rule 3 — 50s number, 2 numbers below 65%"
@@ -590,6 +604,7 @@ def _state_color(s):
     if "OPEN" in s: return "#0a7a3b"
     if s == "CLOSED": return "#b42318"
     if s == "MIXED": return "#b54708"
+    if "RED FLAG" in s: return "#b42318"
     if "TIGHT" in s: return "#0a7a3b"
     if "SPLIT" in s: return "#b42318"
     return "#475467"
