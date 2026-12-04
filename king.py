@@ -412,14 +412,14 @@ def compute_agreement(facts):
     b_clean_yes = n_clean_b[0] if n_clean_b else None
     a_concedes = (1 - a_clean_yes) if a_clean_yes is not None else None
     b_concedes = (1 - b_clean_yes) if b_clean_yes is not None else None
-    clean_source = "Clean Sheet market" if (a_clean_yes is not None and b_clean_yes is not None) else "Clean Sheet missing — parser refused to guess"
+    clean_source = "Home Team Clean Sheet / Away Team Clean Sheet" if (a_clean_yes is not None and b_clean_yes is not None) else "Home Team Clean Sheet / Away Team Clean Sheet missing — parser refused to guess"
     # ---- THE 2 CONNECTIONS ----
     conn1 = _conn_state(a_over05, b_concedes)
     conn2 = _conn_state(b_over05, a_concedes)
     c1_open = conn1 == "OPEN"; c2_open = conn2 == "OPEN"
     # ---- FAIL-CLOSED: any of the 4 numbers missing = No bet, not a guess ----
     if None in (a_over05, b_over05, a_concedes, b_concedes):
-        missing = [n for n, v in [("A Over 0.5 (Exact Goals Home)", a_over05), ("B Over 0.5 (Exact Goals Away)", b_over05), ("A concedes (Clean Sheet Home)", a_concedes), ("B concedes (Clean Sheet Away)", b_concedes)] if v is None]
+        missing = [n for n, v in [("Home Team Goals to score (Home Team Goals 0)", a_over05), ("Away Team Goals to score (Away Team Goals 0)", b_over05), ("Home Team Clean Sheet concedes (Home Team Clean Sheet Yes)", a_concedes), ("Away Team Clean Sheet concedes (Away Team Clean Sheet Yes)", b_concedes)] if v is None]
         _picks_missing = [f"THE PICK: No bet — market missing — Missing: {', '.join(missing)}. Parser refused to guess."]
         return {"decision": "NO BET", "verdict": "No bet", "branch": "No bet", "a_state": "UNKNOWN", "b_state": "UNKNOWN", "joint_state": "No bet", "conn1": "UNKNOWN", "conn2": "UNKNOWN", "a_to_score": a_over05, "b_to_score": b_over05, "a_2plus": None, "b_2plus": None, "both": (n_tts[3] if n_tts and len(n_tts) >= 4 else None), "only_home": None, "only_away": None, "none_p": None, "over25": (n_over25[0] if n_over25 else None), "lead2_yes": (n_lead2[0] if n_lead2 else None), "lead2_home": None, "lead2_away": None, "lie_2": 0, "lie2": None, "lie2_floor": None, "joint_survives_split": False, "joint_split_reasons": [], "predicted_shape": "Missing market", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "-", "has_winning_margin": False, "strongest": None, "stronger_side": "No bet", "main_pick_label": _picks_missing[0], "main_pick_decision": "No bet", "main_pick_pct": None, "main_pick_key": "no_bet_missing", "picks": _picks_missing, "decision_reason": "Missing: " + ", ".join(missing), "sections": {"a_state": "UNKNOWN", "b_state": "UNKNOWN", "joint_state": "No bet", "conn1": "UNKNOWN", "conn2": "UNKNOWN", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "-", "lie2": None, "lie2_floor": None, "a_to_score": a_over05, "b_to_score": b_over05, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": None, "b_2plus": None, "both": (n_tts[3] if n_tts and len(n_tts) >= 4 else None), "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes, "a_3plus": None, "b_3plus": None, "added_3plus": None, "expected_over25": None, "added_flag": "missing", "both_agree": "unknown", "lie_note": "unknown", "clean_source": clean_source, "do_not": "Everything"}}
     # ---- THE PICK (one row) ----
@@ -442,18 +442,17 @@ def compute_agreement(facts):
     # ---- CONFIRM ONLY (never changes pick) ----
     both_tts = n_tts[3] if n_tts and len(n_tts) >= 4 else None
     gg_yes = n_gg[0] if n_gg else None
-    # Correct Score sum Both: best-effort from parsed Correct Score block is unreliable
-    # across PDF layouts, so use Teams Both as the CS proxy only when CS block is absent;
-    # agreement is judged on the two parsed Both markets + this proxy, labelled as such.
+    # Correct Score heading exists in the PDF but its block is empty — no scorelines,
+    # no odds. It is NOT parsed, NOT used, and NOT shown on the card. No proxy.
+    # Both agree is judged on the two parsed markets only: Teams to Score + GG/NG.
     cs_both = None
-    cs_note = "Correct Score block not parsed — CS Both = Teams Both proxy"
-    both_vals = [v for v in [both_tts, gg_yes, cs_both] if v is not None]
+    both_vals = [v for v in [both_tts, gg_yes] if v is not None]
     if len(both_vals) >= 2:
         spread = max(both_vals) - min(both_vals)
         both_agree = "clean" if spread <= 0.05 else ("disputed — one market 20%+ away" if spread >= 0.20 else "split — check")
     else:
         both_agree, spread = "unknown — Both markets missing", None
-    # Added 3+ check: Added = A Exact 3+ + B Exact 3+. Table from v4 record.
+    # Added 3+ check: Added = Home Team Goals 3+ + Away Team Goals 3+. Table from v4 record.
     a_3plus = n_exact_a[3] if n_exact_a and len(n_exact_a) >= 4 else None
     b_3plus = n_exact_b[3] if n_exact_b and len(n_exact_b) >= 4 else None
     added_3plus = (a_3plus + b_3plus) if (a_3plus is not None and b_3plus is not None) else None
@@ -471,26 +470,26 @@ def compute_agreement(facts):
     added_flag = "pass"
     if expected_over25 is not None and over25 is not None and abs(over25 - expected_over25) > 0.08:
         added_flag = "flag — Sporty Over 2.5 far from Added 3+ table (pick unchanged)"
-    # Floor check — No Lie: Floor = P(Lead-by-2) + P(Both) - 100%.
+    # Floor check — No Lie: Floor = P(Any Team to lead by 2 Goals at any time - Yes) + P(Teams to Score - Both teams) - 100%.
     lead2_yes = n_lead2[0] if n_lead2 else None
     both_for_floor = both_tts if both_tts is not None else gg_yes
     lie2_floor = (lead2_yes + both_for_floor - 1.0) if (lead2_yes is not None and both_for_floor is not None) else None
     lie2 = bool(lie2_floor is not None and over25 is not None and over25 < lie2_floor)
-    lie_note = ("LIE — Over 2.5 below floor (pick unchanged)" if lie2 else "No lie — Over 2.5 above floor") if lie2_floor is not None else "Floor unknown — Lead-by-2 or Both missing"
+    lie_note = ("LIE — Over/Under — Over 2.5 below floor (pick unchanged)" if lie2 else "No lie — Over/Under — Over 2.5 above floor") if lie2_floor is not None else "Floor unknown — Any Team to lead by 2 Goals at any time or Teams to Score — Both teams missing"
     # Keep old keys the card / storage already use. verdict = THE PICK (not BEST/LEAN).
     verdict = pick
     picks = [f"THE PICK: {pick}"]
-    picks.append(f"Conn1 A scores vs B concedes: A Over 0.5 {_pct(a_over05)}% vs B concedes {_pct(b_concedes)}% = {conn1}")
-    picks.append(f"Conn2 B scores vs A concedes: B Over 0.5 {_pct(b_over05)}% vs A concedes {_pct(a_concedes)}% = {conn2}")
-    picks.append(f"Confirm — Both agree: {both_agree} (Teams Both {_pct(both_tts)}%, GG {_pct(gg_yes)}%) · {cs_note}")
-    picks.append(f"Confirm — Added 3+ {_pct(added_3plus)}% → table Over 2.5 ~{_pct(expected_over25)}% vs Sporty {_pct(over25)}% — {added_flag}")
+    picks.append(f"Conn1: Home Team Goals to score {_pct(a_over05)}% vs Away Team Clean Sheet concedes (100% - Yes) {_pct(b_concedes)}% = {conn1}")
+    picks.append(f"Conn2: Away Team Goals to score {_pct(b_over05)}% vs Home Team Clean Sheet concedes (100% - Yes) {_pct(a_concedes)}% = {conn2}")
+    picks.append(f"Confirm — Both agree: {both_agree} (Teams to Score — Both teams {_pct(both_tts)}%, GG/NG — Yes {_pct(gg_yes)}%)")
+    picks.append(f"Confirm — Home Team Goals 3+ + Away Team Goals 3+ = {_pct(added_3plus)}% → table Over/Under — Over 2.5 ~{_pct(expected_over25)}% vs Sporty Over/Under — Over 2.5 {_pct(over25)}% — {added_flag}")
     _over35 = (n_over35[0] if n_over35 else None)
     _under35 = (1 - _over35) if _over35 is not None else None
     if pick == "Both Score + Under 3.5":
-        picks.append(f"Confirm — Under 3.5: Sporty Under 3.5 {_pct(_under35)}% (Over 3.5 {_pct(_over35)}%) · Both by 1 shape — total 2 or 3, not 4+")
+        picks.append(f"Confirm — Over/Under — Under 3.5: Sporty {_pct(_under35)}% (Over/Under — Over 3.5 {_pct(_over35)}%) · Both by 1 shape — total 2 or 3, not 4+")
     elif _under35 is not None:
-        picks.append(f"Confirm — Under 3.5: Sporty Under 3.5 {_pct(_under35)}% — not part of this pick")
-    picks.append(f"Confirm — Floor {_pct(lie2_floor)}% — {lie_note} · Concedes source: {clean_source}")
+        picks.append(f"Confirm — Over/Under — Under 3.5: Sporty {_pct(_under35)}% — not part of this pick")
+    picks.append(f"Confirm — Floor (Any Team to lead by 2 Goals at any time — Yes + Teams to Score — Both teams − 100%) {_pct(lie2_floor)}% — {lie_note} · Concedes source: {clean_source}")
     a_to_score, b_to_score = a_over05, b_over05
     a_2plus = (n_exact_a[2] + n_exact_a[3]) if n_exact_a and len(n_exact_a) >= 4 else None
     b_2plus = (n_exact_b[2] + n_exact_b[3]) if n_exact_b and len(n_exact_b) >= 4 else None
@@ -624,7 +623,8 @@ def _side_data_line(side, filt):
     elif st == "STRONG": why = "to score is high and 1 goal beats 0 goals, so 2+ is live"
     elif st == "WEAK": why = "to score is below a coin flip, so this side is not expected to score"
     else: why = ""
-    return f"{side}: {st} — to score {_p(ts)}, exact 0 goals {e0}, exact 1 goal {e1} (gap {gap}), 2+ {_p(two)} — {why}"
+    heading = "Home Team Goals" if side == "A" else "Away Team Goals"
+    return f"{side} — {heading}: 0 = {e0}, 1 = {e1} (gap {gap}), 2+ = {_p(two)} — to score {_p(ts)} — {st} — {why}"
 
 
 def _save_actual(mid, hg, ag):
