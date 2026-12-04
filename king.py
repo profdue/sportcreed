@@ -230,32 +230,37 @@ def _parse_teams_to_score(text):
     return [d["None"], d["Only Home"], d["Only Away"], both]
 
 def _parse_exact_goals(text, side):
-    # One "Exact Goals" block, with two sub-blocks: Home Team Goals / Away Team Goals.
+    # Anchor to the "Home Team Goals" / "Away Team Goals" block itself.
+    # The "Exact Goals" header is MISSING in some PDFs (Levski, Al Jazira,
+    # Gornik-type layouts): the Home/Away blocks appear standalone after
+    # Winning Margin. Old code required the header -> returned None -> "Missing market".
+    # 1st/2nd Half blocks are titled "1st Half - Exact Goals" and never have a
+    # bare "Home Team Goals" line, so an exact-line match already excludes them.
+    # If the block appears more than once, prefer the one under an "Exact Goals"
+    # header; otherwise refuse (fail-closed).
     lines = (text or "").splitlines()
-    idxs = _header_indices(lines, r"^Exact Goals\s*$")
-    if len(idxs) != 1:
-        return None
-    start = idxs[0]
-    # Cut at the next market header after Exact Goals ("Goal Range").
-    end = len(lines)
-    for j in range(start + 1, len(lines)):
-        if _re.search(r"^Goal Range\s*$", lines[j].strip(), _re.I):
-            end = j
-            break
-    block_lines = lines[start + 1:end]
     sub_pat = rf"^{side} Team Goals\s*$"
-    sub_idxs = [i for i, ln in enumerate(block_lines) if _re.search(sub_pat, ln.strip(), _re.I)]
-    if len(sub_idxs) != 1:
+    cand = [i for i, ln in enumerate(lines) if _re.search(sub_pat, ln.strip(), _re.I)]
+    if not cand:
         return None
-    sub_start = sub_idxs[0]
-    # End of this sub-block = start of the other sub-block, or end of block.
+    if len(cand) == 1:
+        sub_start = cand[0]
+    else:
+        chosen = None
+        for ei in _header_indices(lines, r"^Exact Goals\s*$"):
+            for c in cand:
+                if c > ei:
+                    chosen = c; break
+            if chosen is not None: break
+        if chosen is None:
+            return None
+        sub_start = chosen
     other_pat = r"^(Home Team Goals|Away Team Goals)\s*$"
-    sub_end = len(block_lines)
-    for j in range(sub_start + 1, len(block_lines)):
-        if _re.search(other_pat, block_lines[j].strip(), _re.I):
-            sub_end = j
-            break
-    pairs = _pairs_from_lines(block_lines[sub_start + 1:sub_end])[:4]
+    sub_end = len(lines)
+    for j in range(sub_start + 1, len(lines)):
+        if _re.search(other_pat, lines[j].strip(), _re.I):
+            sub_end = j; break
+    pairs = _pairs_from_lines(lines[sub_start + 1:sub_end])[:4]
     d = _pairs_to_dict(pairs)
     if not all(k in d for k in ("0", "1", "2", "3+")):
         return None
@@ -284,12 +289,31 @@ def _find_odds(text, patterns):
 def parse_filter_data(text):
     t = text or ""
     facts = {"raw": t}
-    m = re.search(r"([A-Z][A-Za-z .'\-]+?)\s+vs\s+([A-Z][A-Za-z .'\-]+)", t)
-    if m:
-        facts["home_team"] = m.group(1).strip(); facts["away_team"] = m.group(2).strip()
-    else:
-        lines = [l.strip() for l in t.splitlines() if len(l.strip()) > 2]
-        facts["home_team"] = lines[0] if lines else ""; facts["away_team"] = lines[1] if len(lines) > 1 else ""
+    # Fixture: ONLY from the "Football / League / Home vs Away" header line.
+    # Never from the first bare "X vs Y": the PDF prints a betslip
+    # ("Multiple (x1)" + other matches, "Bet Stake 500.00") at the top,
+    # and the real fixture can contain "(UAE)" which the old bare-vs regex
+    # could not match, so it grabbed the betslip team instead.
+    home_team = ""; away_team = ""; league = ""
+    for _ln in t.splitlines():
+        _s = _ln.strip()
+        if _s.startswith("Football /") and " vs " in _s:
+            _parts = [x.strip() for x in _s.split("/")]
+            if len(_parts) >= 3:
+                league = re.sub(r"[\ue000-\uf8ff\'\"]+", "", _parts[1]).strip()
+                _fix = re.sub(r"[\ue000-\uf8ff\'\"]+", "", _parts[-1]).strip()
+                _fm = re.match(r"^(.+?)\s+vs\s+(.+?)$", _fix)
+                if _fm:
+                    home_team = _fm.group(1).strip(); away_team = _fm.group(2).strip()
+            break
+    if not home_team:
+        # Fallback: search only AFTER the market page starts ("Today Games"),
+        # so the betslip at the top can never win.
+        _after = t.split("Today Games", 1)[1] if "Today Games" in t else t
+        m = re.search(r"([A-Z][A-Za-z .'\-\(\)]+?)\s+vs\s+([A-Z][A-Za-z .'\-\(\)]+)", _after)
+        if m:
+            home_team = m.group(1).strip(); away_team = m.group(2).strip()
+    facts["home_team"] = home_team; facts["away_team"] = away_team
     facts["odds_1x2"] = _parse_1x2(t)
     facts["odds_over25"] = _parse_over_under(t, "2.5")
     facts["odds_over35"] = _parse_over_under(t, "3.5")
@@ -310,8 +334,7 @@ def parse_filter_data(text):
     facts["odds_correct_score"] = None
     facts["odds_over05_a"] = None
     facts["odds_over05_b"] = None
-    lm = re.search(r"Football\s*/\s*(.+?)\s*/\s*[A-Z][A-Za-z .'\-]+\s+vs\s+[A-Z][A-Za-z .'\-]+", t)
-    facts["league"] = lm.group(1).strip() if lm else ""
+    facts["league"] = league
     km = re.search(r"(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+(\d{2}/\d{2})\s+(\d{2}:\d{2})", t)
     facts["kickoff_date"] = km.group(2) if km else ""
     facts["kickoff_time"] = km.group(3) if km else ""
@@ -323,7 +346,8 @@ def parse_filter_data(text):
 # B Over 0.5, A concedes (=100%-A Clean Sheet Yes).
 # Connection 1 = A scores vs B concedes. Connection 2 = B scores vs A concedes.
 # OPEN = both numbers 60%+. COIN FLIP = one/both 50-59%. CLOSED = one/both <50%.
-# Both OPEN -> Both Score. Only Conn2 OPEN -> Away win, Away Over 1.5.
+# Both OPEN -> Both Score + Under 3.5 (ONE pick, one shape: Both by 1).
+# Only Conn2 OPEN -> Away win, Away Over 1.5.
 # Only Conn1 OPEN -> Home win, Home Over 1.5. Neither OPEN -> No bet.
 # Confirm checks (do NOT change pick): Both-markets agreement, Added 3+ table, Floor/No-Lie.
 def _conn_state(x, y):
@@ -336,6 +360,7 @@ def compute_agreement(facts):
     # Normalize every market first. Never raw. Never highest implied. Never average A and B.
     n1x2 = _norm(facts.get("odds_1x2")) if facts.get("odds_1x2") else None
     n_over25 = _norm(facts.get("odds_over25")) if facts.get("odds_over25") else None
+    n_over35 = _norm(facts.get("odds_over35")) if facts.get("odds_over35") else None
     n_gg = _norm(facts.get("odds_gg")) if facts.get("odds_gg") else None
     n_tts = _norm(facts.get("odds_teams_to_score")) if facts.get("odds_teams_to_score") else None
     n_exact_a = _norm(facts.get("odds_exact_a")) if facts.get("odds_exact_a") else None
@@ -368,9 +393,9 @@ def compute_agreement(facts):
         return {"decision": "NO BET", "verdict": "No bet", "branch": "No bet", "a_state": "UNKNOWN", "b_state": "UNKNOWN", "joint_state": "No bet", "conn1": "UNKNOWN", "conn2": "UNKNOWN", "a_to_score": a_over05, "b_to_score": b_over05, "a_2plus": None, "b_2plus": None, "both": (n_tts[3] if n_tts and len(n_tts) >= 4 else None), "only_home": None, "only_away": None, "none_p": None, "over25": (n_over25[0] if n_over25 else None), "lead2_yes": (n_lead2[0] if n_lead2 else None), "lead2_home": None, "lead2_away": None, "lie_2": 0, "lie2": None, "lie2_floor": None, "joint_survives_split": False, "joint_split_reasons": [], "predicted_shape": "Missing market", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "-", "has_winning_margin": False, "strongest": None, "stronger_side": "No bet", "main_pick_label": _picks_missing[0], "main_pick_decision": "No bet", "main_pick_pct": None, "main_pick_key": "no_bet_missing", "picks": _picks_missing, "decision_reason": "Missing: " + ", ".join(missing), "sections": {"a_state": "UNKNOWN", "b_state": "UNKNOWN", "joint_state": "No bet", "conn1": "UNKNOWN", "conn2": "UNKNOWN", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "-", "lie2": None, "lie2_floor": None, "a_to_score": a_over05, "b_to_score": b_over05, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": None, "b_2plus": None, "both": (n_tts[3] if n_tts and len(n_tts) >= 4 else None), "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes, "a_3plus": None, "b_3plus": None, "added_3plus": None, "expected_over25": None, "added_flag": "missing", "both_agree": "unknown", "lie_note": "unknown", "clean_source": clean_source, "do_not": "Everything"}}
     # ---- THE PICK (one row) ----
     if c1_open and c2_open:
-        pick, do_not = "Both Score", "Winner, Over 2.5, Margin, Only Home, Only Away"
-        shape, shape_total = "Both match", "Both sides score"
-        main_key, main_pct = "both_score", (n_tts[3] if n_tts and len(n_tts) >= 4 else (n_gg[0] if n_gg else None))
+        pick, do_not = "Both Score + Under 3.5", "Winner, Over 2.5, Margin, Only Home, Only Away"
+        shape, shape_total = "Both match", "Both sides score — Both by 1 → Under 3.5"
+        main_key, main_pct = "both_score_under35", (n_tts[3] if n_tts and len(n_tts) >= 4 else (n_gg[0] if n_gg else None))
     elif c2_open and not c1_open:
         pick, do_not = "Away win, Away Over 1.5", "Both Score, Home win, Over 2.5, Margin"
         shape, shape_total = "One side only — Away", "Only Connection 2 OPEN — Away scores, Home does not"
@@ -428,6 +453,12 @@ def compute_agreement(facts):
     picks.append(f"Conn2 B scores vs A concedes: B Over 0.5 {_pct(b_over05)}% vs A concedes {_pct(a_concedes)}% = {conn2}")
     picks.append(f"Confirm — Both agree: {both_agree} (Teams Both {_pct(both_tts)}%, GG {_pct(gg_yes)}%) · {cs_note}")
     picks.append(f"Confirm — Added 3+ {_pct(added_3plus)}% → table Over 2.5 ~{_pct(expected_over25)}% vs Sporty {_pct(over25)}% — {added_flag}")
+    _over35 = (n_over35[0] if n_over35 else None)
+    _under35 = (1 - _over35) if _over35 is not None else None
+    if pick == "Both Score + Under 3.5":
+        picks.append(f"Confirm — Under 3.5: Sporty Under 3.5 {_pct(_under35)}% (Over 3.5 {_pct(_over35)}%) · Both by 1 shape — total 2 or 3, not 4+")
+    elif _under35 is not None:
+        picks.append(f"Confirm — Under 3.5: Sporty Under 3.5 {_pct(_under35)}% — not part of this pick")
     picks.append(f"Confirm — Floor {_pct(lie2_floor)}% — {lie_note} · Concedes source: {clean_source}")
     a_to_score, b_to_score = a_over05, b_over05
     a_2plus = (n_exact_a[2] + n_exact_a[3]) if n_exact_a and len(n_exact_a) >= 4 else None
