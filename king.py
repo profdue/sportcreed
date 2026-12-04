@@ -111,50 +111,207 @@ def extract_pdf_text(data: bytes) -> str:
         LAST_PDF_ERROR = str(e)
         return ""
 
-# ---------------- Parse (same shell names, prematch odds only) ----------------
+# ---------------- Parse (generic, anchored, fail-closed) ----------------
+# Real SportyBet PDF text layout (from fitz):
+#   Header line, e.g. "1X2"
+#   icon lines (\\ue6a3 / \\ue651)
+#   then alternating pairs: ODD line, LABEL line, ODD line, LABEL line...
+#   e.g. "2.55" / "Home", "3.40" / "Draw", "2.65" / "Away"
+# Labels NEVER share a line with their odd. So the parser pairs
+# consecutive (odd, label) lines inside ONE market block only.
+# No team names, no odds, no match hardcoded.
+# Fail-closed: exact block missing / ambiguous / wrong pair count = None.
+import re as _re
+
+def _is_odd_line(s):
+    return bool(_re.fullmatch(r"\d+\.\d+", (s or "").strip()))
+
+def _pairs_from_lines(lines):
+    """Scan lines, return [(odd_float, label), ...] in order."""
+    pairs = []
+    i = 0
+    while i < len(lines):
+        s = lines[i].strip()
+        if _is_odd_line(s):
+            # Next non-empty, non-icon line is the label.
+            j = i + 1
+            label = None
+            while j < len(lines):
+                cand = lines[j].strip()
+                if cand and not cand.startswith(chr(0xe6a3)) and chr(0xe6a3) not in cand:
+                    label = cand
+                    break
+                j += 1
+            if label is None:
+                break
+            try:
+                pairs.append((float(s), label))
+            except Exception:
+                pass
+            i = j + 1
+        else:
+            i += 1
+    return pairs
+
+def _header_indices(lines, header_pattern):
+    return [i for i, ln in enumerate(lines) if _re.search(header_pattern, ln.strip(), _re.I)]
+
+def _block_lines(lines, start_idx, stop_pattern=None):
+    """Lines from header+1 until next header-like line (a title with no odds)."""
+    out = []
+    for j in range(start_idx + 1, len(lines)):
+        nxt = lines[j].strip()
+        if stop_pattern and _re.search(stop_pattern, nxt, _re.I):
+            break
+        out.append(lines[j])
+    return out
+
+def _pairs_for_exact_header(text, header_pattern):
+    """All blocks whose header matches exactly. Returns list of pair-lists, one per block."""
+    lines = (text or "").splitlines()
+    idxs = _header_indices(lines, header_pattern)
+    blocks = []
+    for si, idx in enumerate(idxs):
+        end = idxs[si + 1] if si + 1 < len(idxs) else len(lines)
+        # Stop at the next *different* market header is handled by the
+        # caller: for repeated headers (Over/Under) we want each block
+        # separately, so cut at the next occurrence of ANY header-like
+        # line that is not an odd/label/icon line. Simplest robust cut:
+        # cut at next line that is an exact repeat of this header OR a
+        # different known market header. Here we cut at the next header
+        # occurrence of the same pattern, or at a page-footer marker.
+        # For this PDF the next block starts with the same header text,
+        # so end = next same-header index is correct.
+        blocks.append(_pairs_from_lines(lines[idx + 1:end]))
+    return blocks
+
+def _first_pairs(text, header_pattern):
+    blocks = _pairs_for_exact_header(text, header_pattern)
+    # Exact header must appear at least once; if it appears multiple times
+    # with DIFFERENT totals (Over/Under) the caller disambiguates by label.
+    return blocks[0] if blocks else None
+
+def _pairs_to_dict(pairs):
+    d = {}
+    for odd, label in (pairs or []):
+        d[label] = odd
+    return d
+
+def _parse_1x2(text):
+    pairs = (_first_pairs(text, r"^1X2\s*$") or [])[:3]
+    d = _pairs_to_dict(pairs)
+    if not all(k in d for k in ("Home", "Draw", "Away")):
+        return None
+    return [d["Home"], d["Draw"], d["Away"]]
+
+def _parse_over_under(text, total):
+    # Over/Under repeats once per total. Find the block containing "Over {total}".
+    blocks = _pairs_for_exact_header(text, r"^Over/Under\s*$")
+    for pairs in blocks:
+        d = _pairs_to_dict((pairs or [])[:2])
+        if f"Over {total}" in d and f"Under {total}" in d:
+            return [d[f"Over {total}"], d[f"Under {total}"]]
+    return None
+
+def _parse_gg_ng(text):
+    pairs = (_first_pairs(text, r"^GG/NG\s*$") or [])[:2]
+    d = _pairs_to_dict(pairs)
+    if not all(k in d for k in ("Yes", "No")):
+        return None
+    return [d["Yes"], d["No"]]
+
+def _parse_teams_to_score(text):
+    pairs = (_first_pairs(text, r"^Teams to Score\s*$") or [])[:4]
+    d = _pairs_to_dict(pairs)
+    # Label in PDF is "Both teams", not "Both".
+    both = d.get("Both teams", d.get("Both"))
+    if not all(k in d for k in ("None", "Only Home", "Only Away")) or both is None:
+        return None
+    return [d["None"], d["Only Home"], d["Only Away"], both]
+
+def _parse_exact_goals(text, side):
+    # One "Exact Goals" block, with two sub-blocks: Home Team Goals / Away Team Goals.
+    lines = (text or "").splitlines()
+    idxs = _header_indices(lines, r"^Exact Goals\s*$")
+    if len(idxs) != 1:
+        return None
+    start = idxs[0]
+    # Cut at the next market header after Exact Goals ("Goal Range").
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if _re.search(r"^Goal Range\s*$", lines[j].strip(), _re.I):
+            end = j
+            break
+    block_lines = lines[start + 1:end]
+    sub_pat = rf"^{side} Team Goals\s*$"
+    sub_idxs = [i for i, ln in enumerate(block_lines) if _re.search(sub_pat, ln.strip(), _re.I)]
+    if len(sub_idxs) != 1:
+        return None
+    sub_start = sub_idxs[0]
+    # End of this sub-block = start of the other sub-block, or end of block.
+    other_pat = r"^(Home Team Goals|Away Team Goals)\s*$"
+    sub_end = len(block_lines)
+    for j in range(sub_start + 1, len(block_lines)):
+        if _re.search(other_pat, block_lines[j].strip(), _re.I):
+            sub_end = j
+            break
+    pairs = _pairs_from_lines(block_lines[sub_start + 1:sub_end])[:4]
+    d = _pairs_to_dict(pairs)
+    if not all(k in d for k in ("0", "1", "2", "3+")):
+        return None
+    return [d["0"], d["1"], d["2"], d["3+"]]
+
+def _parse_clean_sheet(text, side):
+    # Separate blocks: "Home Team Clean Sheet" / "Away Team Clean Sheet".
+    pairs_list = _pairs_for_exact_header(text, rf"^{side} Team Clean Sheet\s*$")
+    if len(pairs_list) != 1:
+        return None
+    d = _pairs_to_dict(pairs_list[0][:2])
+    if not all(k in d for k in ("Yes", "No")):
+        return None
+    return [d["Yes"], d["No"]]
+
+def _parse_lead_by_2(text):
+    pairs = (_first_pairs(text, r"^Any Team to lead by 2 Goals at any time\s*$") or [])[:2]
+    d = _pairs_to_dict(pairs)
+    if not all(k in d for k in ("Yes", "No")):
+        return None
+    return [d["Yes"], d["No"]]
+
 def _find_odds(text, patterns):
-    for pat in patterns:
-        m = re.search(pat, text, re.I|re.S)
-        if m:
-            nums = re.findall(r"\d+\.\d+", m.group(0))
-            if nums:
-                try: return [float(x) for x in nums]
-                except Exception: pass
     return None
 
 def parse_filter_data(text):
     t = text or ""
     facts = {"raw": t}
-    m = re.search(r"([A-Z][A-Za-z .'-]+)\s+vs\s+([A-Z][A-Za-z .'-]+)", t)
+    m = re.search(r"([A-Z][A-Za-z .'\-]+?)\s+vs\s+([A-Z][A-Za-z .'\-]+)", t)
     if m:
         facts["home_team"] = m.group(1).strip(); facts["away_team"] = m.group(2).strip()
     else:
-        lines = [l.strip() for l in t.splitlines() if len(l.strip())>2]
-        facts["home_team"] = lines[0] if lines else ""; facts["away_team"] = lines[1] if len(lines)>1 else ""
-    facts["odds_1x2"] = _find_odds(t, [r"1X2.{0,200}?(\d+\.\d+.{0,80}?\d+\.\d+.{0,80}?\d+\.\d+)"])
-    facts["odds_over25"] = _find_odds(t, [r"Over\s*2\.5.{0,120}?(\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_gg"] = _find_odds(t, [r"GG.{0,80}?(\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_teams_to_score"] = _find_odds(t, [r"Teams To Score.{0,400}?(\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_exact_a"] = _find_odds(t, [r"Exact.*Home.{0,300}?(\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_exact_b"] = _find_odds(t, [r"Exact.*Away.{0,300}?(\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_lead2"] = _find_odds(t, [r"Lead By 2.{0,200}?(\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_lead2_home"] = _find_odds(t, [r"Home.*Lead By 2.{0,120}?(\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_lead2_away"] = _find_odds(t, [r"Away.*Lead By 2.{0,120}?(\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_2inarow_home"] = _find_odds(t, [r"Home.*2 In A Row.{0,120}?(\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_2inarow_away"] = _find_odds(t, [r"Away.*2 In A Row.{0,120}?(\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_half1"] = _find_odds(t, [r"1st Half.{0,80}?Over 0\.5.{0,80}?(\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_half2"] = _find_odds(t, [r"2nd Half.{0,80}?Over 0\.5.{0,80}?(\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_winning_margin"] = _find_odds(t, [r"Winning Margin.{0,500}?(\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+)"])
-    # v4: Clean Sheet Yes/No (Home then Away blocks), Team Over 0.5, Correct Score block
-    facts["odds_clean_a"] = _find_odds(t, [r"Home[^\n]{0,40}?Clean Sheet.{0,200}?(\d+\.\d+.+?\d+\.\d+)", r"Clean Sheet.{0,300}?Home.{0,200}?(\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_clean_b"] = _find_odds(t, [r"Away[^\n]{0,40}?Clean Sheet.{0,200}?(\d+\.\d+.+?\d+\.\d+)", r"Clean Sheet.{0,600}?Away.{0,200}?(\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_over05_a"] = _find_odds(t, [r"Home Team Goals.{0,300}?Over 0\.5.{0,120}?(\d+\.\d+.+?\d+\.\d+)", r"Home.*Over 0\.5.{0,120}?(\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_over05_b"] = _find_odds(t, [r"Away Team Goals.{0,300}?Over 0\.5.{0,120}?(\d+\.\d+.+?\d+\.\d+)", r"Away.*Over 0\.5.{0,120}?(\d+\.\d+.+?\d+\.\d+)"])
-    facts["odds_correct_score"] = _find_odds(t, [r"Correct Score.{0,2000}?(\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+.+?\d+\.\d+)"])
-    # League: 'Football / France Ligue 3 / SM Caen vs AS Cannes' -> 'France Ligue 3'
-    lm = re.search(r"Football\s*/\s*(.+?)\s*/\s*[A-Z][A-Za-z .'-]+\s+vs\s+[A-Z][A-Za-z .'-]+", t)
+        lines = [l.strip() for l in t.splitlines() if len(l.strip()) > 2]
+        facts["home_team"] = lines[0] if lines else ""; facts["away_team"] = lines[1] if len(lines) > 1 else ""
+    facts["odds_1x2"] = _parse_1x2(t)
+    facts["odds_over25"] = _parse_over_under(t, "2.5")
+    facts["odds_over35"] = _parse_over_under(t, "3.5")
+    facts["odds_gg"] = _parse_gg_ng(t)
+    facts["odds_teams_to_score"] = _parse_teams_to_score(t)
+    facts["odds_exact_a"] = _parse_exact_goals(t, "Home")
+    facts["odds_exact_b"] = _parse_exact_goals(t, "Away")
+    facts["odds_clean_a"] = _parse_clean_sheet(t, "Home")
+    facts["odds_clean_b"] = _parse_clean_sheet(t, "Away")
+    facts["odds_lead2"] = _parse_lead_by_2(t)
+    facts["odds_lead2_home"] = None
+    facts["odds_lead2_away"] = None
+    facts["odds_2inarow_home"] = None
+    facts["odds_2inarow_away"] = None
+    facts["odds_half1"] = None
+    facts["odds_half2"] = None
+    facts["odds_winning_margin"] = None
+    facts["odds_correct_score"] = None
+    facts["odds_over05_a"] = None
+    facts["odds_over05_b"] = None
+    lm = re.search(r"Football\s*/\s*(.+?)\s*/\s*[A-Z][A-Za-z .'\-]+\s+vs\s+[A-Z][A-Za-z .'\-]+", t)
     facts["league"] = lm.group(1).strip() if lm else ""
-    # Kickoff: 'Thursday 03/12 20:45' -> date 03/12, time 20:45
     km = re.search(r"(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+(\d{2}/\d{2})\s+(\d{2}:\d{2})", t)
     facts["kickoff_date"] = km.group(2) if km else ""
     facts["kickoff_time"] = km.group(3) if km else ""
@@ -192,17 +349,23 @@ def compute_agreement(facts):
     # A Over 0.5: parsed Team Over 0.5 if present, else 1 - Exact 0 (same event).
     a_over05 = (n_o05_a[0] if n_o05_a else None) or ((1 - n_exact_a[0]) if n_exact_a else None)
     b_over05 = (n_o05_b[0] if n_o05_b else None) or ((1 - n_exact_b[0]) if n_exact_b else None)
-    # Concedes: 100% - Clean Sheet Yes. If Clean Sheet market absent, fall back to
-    # opponent Over 0.5 (same event: B scores <=> A concedes) so connections stay computable.
+    # Concedes: 100% - Clean Sheet Yes. Fail-closed: if Clean Sheet
+    # market is missing, concedes = None, pick = No bet (market missing).
+    # Never guess concedes from another market.
     a_clean_yes = n_clean_a[0] if n_clean_a else None
     b_clean_yes = n_clean_b[0] if n_clean_b else None
-    a_concedes = (1 - a_clean_yes) if a_clean_yes is not None else b_over05
-    b_concedes = (1 - b_clean_yes) if b_clean_yes is not None else a_over05
-    clean_source = "Clean Sheet market" if (a_clean_yes is not None and b_clean_yes is not None) else "Clean Sheet missing — concedes = opponent Over 0.5 (same event)"
+    a_concedes = (1 - a_clean_yes) if a_clean_yes is not None else None
+    b_concedes = (1 - b_clean_yes) if b_clean_yes is not None else None
+    clean_source = "Clean Sheet market" if (a_clean_yes is not None and b_clean_yes is not None) else "Clean Sheet missing — parser refused to guess"
     # ---- THE 2 CONNECTIONS ----
     conn1 = _conn_state(a_over05, b_concedes)
     conn2 = _conn_state(b_over05, a_concedes)
     c1_open = conn1 == "OPEN"; c2_open = conn2 == "OPEN"
+    # ---- FAIL-CLOSED: any of the 4 numbers missing = No bet, not a guess ----
+    if None in (a_over05, b_over05, a_concedes, b_concedes):
+        missing = [n for n, v in [("A Over 0.5 (Exact Goals Home)", a_over05), ("B Over 0.5 (Exact Goals Away)", b_over05), ("A concedes (Clean Sheet Home)", a_concedes), ("B concedes (Clean Sheet Away)", b_concedes)] if v is None]
+        _picks_missing = [f"THE PICK: No bet — market missing — Missing: {', '.join(missing)}. Parser refused to guess."]
+        return {"decision": "NO BET", "verdict": "No bet", "branch": "No bet", "a_state": "UNKNOWN", "b_state": "UNKNOWN", "joint_state": "No bet", "conn1": "UNKNOWN", "conn2": "UNKNOWN", "a_to_score": a_over05, "b_to_score": b_over05, "a_2plus": None, "b_2plus": None, "both": (n_tts[3] if n_tts and len(n_tts) >= 4 else None), "only_home": None, "only_away": None, "none_p": None, "over25": (n_over25[0] if n_over25 else None), "lead2_yes": (n_lead2[0] if n_lead2 else None), "lead2_home": None, "lead2_away": None, "lie_2": 0, "lie2": None, "lie2_floor": None, "joint_survives_split": False, "joint_split_reasons": [], "predicted_shape": "Missing market", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "Do NOT bet margin — v4 pick is one row only", "has_winning_margin": False, "strongest": None, "stronger_side": "No bet", "main_pick_label": _picks_missing[0], "main_pick_decision": "No bet", "main_pick_pct": None, "main_pick_key": "no_bet_missing", "picks": _picks_missing, "decision_reason": "Missing: " + ", ".join(missing), "sections": {"a_state": "UNKNOWN", "b_state": "UNKNOWN", "joint_state": "No bet", "conn1": "UNKNOWN", "conn2": "UNKNOWN", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "Do NOT bet margin — v4 pick is one row only", "lie2": None, "lie2_floor": None, "a_to_score": a_over05, "b_to_score": b_over05, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": None, "b_2plus": None, "both": (n_tts[3] if n_tts and len(n_tts) >= 4 else None), "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes, "a_3plus": None, "b_3plus": None, "added_3plus": None, "expected_over25": None, "added_flag": "missing", "both_agree": "unknown", "lie_note": "unknown", "clean_source": clean_source, "do_not": "Everything"}}
     # ---- THE PICK (one row) ----
     if c1_open and c2_open:
         pick, do_not = "Both Score", "Winner, Over 2.5, Margin, Only Home, Only Away"
