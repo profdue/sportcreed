@@ -610,7 +610,8 @@ def _side_data_line(side, filt):
     elif st == "WEAK": why = "to score is below a coin flip, so this side is not expected to score"
     else: why = ""
     heading = "Home Team Goals" if side == "A" else "Away Team Goals"
-    return f"{side} — {heading}: 0 = {e0}, 1 = {e1} (gap {gap}), 2+ = {_p(two)} — to score {_p(ts)} — {st} — {why}"
+    suffix = f" — {why}" if why else ""
+    return f"{side} — {heading}: 0 = {e0}, 1 = {e1} (gap {gap}), 2+ = {_p(two)} — to score {_p(ts)} — {st}{suffix}"
 
 
 def _save_actual(mid, hg, ag):
@@ -653,27 +654,29 @@ def _card_html(m, filt, settled=False):
             return txt or str(pp)
         return str(pp)
     picks_html = "".join([f"<div style='background:#f2f4f7;border-left:4px solid #6941c6;padding:8px 10px;border-radius:8px;margin:6px 0;color:#101828;'>{_pick_line(p)}</div>" for p in (filt.get("picks") or [])])
-    return f"""
-    <div style="border:1px solid #d0d5dd;border-radius:16px;overflow:hidden;margin:14px 0;background:#fff;box-shadow:0 4px 16px rgba(16,24,40,0.08);">
-      <div style="background:linear-gradient(90deg,#101828,#6941c6,#12b76a);padding:14px 18px;color:#fff;display:flex;justify-content:space-between;align-items:center;">
-        <div style="font-size:20px;font-weight:800;">{home} <span style="opacity:.7;font-weight:400;">vs</span> {away}</div>
-        <div style="background:{vbg};color:{vc};padding:6px 12px;border-radius:999px;font-weight:800;font-size:13px;">{verdict}</div>
-      </div>
-      <div style="padding:16px 18px;">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <span style="background:#eef4ff;color:#3538cd;padding:5px 10px;border-radius:999px;font-weight:700;">A: <span style="color:{a_c};">{filt.get('a_state')}</span></span>
-          <span style="background:#fef0c7;color:#b54708;padding:5px 10px;border-radius:999px;font-weight:700;">B: <span style="color:{b_c};">{filt.get('b_state')}</span></span>
-          <span style="background:#d1fadf;color:#027a48;padding:5px 10px;border-radius:999px;font-weight:700;">Joint: <span style="color:{j_c};">{filt.get('joint_state')}</span></span>
-          <span style="background:#f4ebff;color:#6941c6;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
-          {label_chip}
-        </div>
-        <div style="margin-top:10px;color:#344054;font-size:14px;">{_side_data_line("A", filt)}<br>{_side_data_line("B", filt)}</div>
-        <div style="margin-top:12px;color:#475467;">Conn1: <b style="color:{_state_color(sec.get('conn1'))};">{sec.get('conn1')}</b> &nbsp;|&nbsp; Conn2: <b style="color:{_state_color(sec.get('conn2'))};">{sec.get('conn2')}</b></div>
-        <div style="margin-top:6px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{sec.get('shape_total','')}</div>
-        <div style="margin-top:6px;color:#475467;">Margin: {sec.get('margin_pred','')}</div>
-        <div style="margin-top:10px;">{picks_html}</div>
-      </div>
-    </div>"""
+    # No leading newline / indent: Markdown reads an indented block as code and shows the tail as raw HTML.
+    # No <br> between the A and B lines: two stacked divs instead. No &nbsp;.
+    return f"""<div style="border:1px solid #d0d5dd;border-radius:16px;overflow:hidden;margin:14px 0;background:#fff;box-shadow:0 4px 16px rgba(16,24,40,0.08);">
+<div style="background:linear-gradient(90deg,#101828,#6941c6,#12b76a);padding:14px 18px;color:#fff;display:flex;justify-content:space-between;align-items:center;">
+<div style="font-size:20px;font-weight:800;">{home} <span style="opacity:.7;font-weight:400;">vs</span> {away}</div>
+<div style="background:{vbg};color:{vc};padding:6px 12px;border-radius:999px;font-weight:800;font-size:13px;">{verdict}</div>
+</div>
+<div style="padding:16px 18px;">
+<div style="display:flex;gap:8px;flex-wrap:wrap;">
+<span style="background:#eef4ff;color:#3538cd;padding:5px 10px;border-radius:999px;font-weight:700;">A: <span style="color:{a_c};">{filt.get('a_state')}</span></span>
+<span style="background:#fef0c7;color:#b54708;padding:5px 10px;border-radius:999px;font-weight:700;">B: <span style="color:{b_c};">{filt.get('b_state')}</span></span>
+<span style="background:#d1fadf;color:#027a48;padding:5px 10px;border-radius:999px;font-weight:700;">Joint: <span style="color:{j_c};">{filt.get('joint_state')}</span></span>
+<span style="background:#f4ebff;color:#6941c6;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
+{label_chip}
+</div>
+<div style="margin-top:10px;color:#344054;font-size:14px;">{_side_data_line("A", filt)}</div>
+<div style="color:#344054;font-size:14px;">{_side_data_line("B", filt)}</div>
+<div style="margin-top:12px;color:#475467;">Conn1: <b style="color:{_state_color(sec.get('conn1'))};">{sec.get('conn1')}</b> | Conn2: <b style="color:{_state_color(sec.get('conn2'))};">{sec.get('conn2')}</b></div>
+<div style="margin-top:6px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{sec.get('shape_total','')}</div>
+<div style="margin-top:6px;color:#475467;">Margin: {sec.get('margin_pred','')}</div>
+<div style="margin-top:10px;">{picks_html}</div>
+</div>
+</div>"""
 
 # ---------------- UI (same tabs / layout as before) ----------------
 st.set_page_config(page_title="KING", layout="wide")
