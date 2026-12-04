@@ -48,7 +48,7 @@ def _sb_available():
 def _supabase_test(url, key):
     if not url or not key:
         return (False, "NOT CONFIGURED", "Set SUPABASE_URL and SUPABASE_KEY in env / Streamlit secrets.")
-    req_url = f"{url}/rest/v1/king_matches?select=id,home_team,away_team,verdict,created_at&order=id.desc&limit=1"
+    req_url = f"{url}/rest/v1/king_matches?select=id,home_team,away_team,decision,created_at&order=id.desc&limit=1"
     req = urllib.request.Request(req_url, headers={"apikey": key, "Authorization": f"Bearer {key}", "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -393,7 +393,7 @@ st.set_page_config(page_title="KING", layout="wide")
 st.markdown("<style>.stApp{background:linear-gradient(180deg,#f9fafb 0%,#eef4ff 100%);} h1{color:#101828;} .stTabs [data-baseweb=\"tab\"]{font-weight:700;} div[data-testid=\"stButton\"] button{background:#6941c6;color:#fff;border:none;} div[data-testid=\"stButton\"] button:hover{background:#53389e;color:#fff;}</style>", unsafe_allow_html=True)
 st.title("KING")
 st.caption("Prematch only. Normalize → A → B → Connection 1 → Connection 2 → Joint, split → Arithmetic check → Shape → Verdict.")
-tab_new, tab_pending, tab_lab, tab_supabase = st.tabs(["New", "Pending", "Lab", "Supabase"])
+tab_new, tab_pending, tab_perf, tab_lab, tab_supabase = st.tabs(["New", "Pending", "Performance", "Lab", "Supabase"])
 with tab_new:
     pdf = st.file_uploader("SportyBet PDF", type=["pdf"], label_visibility="collapsed", key="pdf_new")
     pdf_text = extract_pdf_text(pdf.getvalue()) if pdf is not None else ""
@@ -449,6 +449,38 @@ with tab_pending:
         st.markdown(_card_html(m, filt, settled=False), unsafe_allow_html=True)
         if st.button("Delete", key=f"del_{m['id']}"):
             _delete_match(m["id"]); st.rerun()
+
+with tab_perf:
+    st.markdown("### Performance — prematch only")
+    st.caption("Counts of what the logic predicted. No results, no win/loss, no settled — prematch only.")
+    _all = load_matches(pending_only=False)
+    if not _all:
+        st.info("No saved matches yet.")
+    else:
+        from collections import Counter
+        _v = Counter([ (m.get("decision") or m.get("verdict") or "NO BET") for m in _all ])
+        _s = Counter([ (m.get("predicted_shape") or "-") for m in _all ])
+        _a = Counter([ (m.get("a_state") or "-") for m in _all ])
+        _b = Counter([ (m.get("b_state") or "-") for m in _all ])
+        _j = Counter([ (m.get("joint_state") or "-") for m in _all ])
+        c1,c2,c3 = st.columns(3)
+        with c1:
+            st.markdown("**By Verdict**")
+            for k,v in _v.most_common(): st.write(f"{k}: {v}")
+            st.markdown(f"**Total saved:** {len(_all)}")
+        with c2:
+            st.markdown("**By Shape**")
+            for k,v in _s.most_common(): st.write(f"{k}: {v}")
+        with c3:
+            st.markdown("**By A / B / Joint**")
+            st.write("A: " + ", ".join([f"{k} {v}" for k,v in _a.most_common()]))
+            st.write("B: " + ", ".join([f"{k} {v}" for k,v in _b.most_common()]))
+            st.write("Joint: " + ", ".join([f"{k} {v}" for k,v in _j.most_common()]))
+        st.markdown("### Per-match cards")
+        for m in _all:
+            _f = _filt_from_db_row(m)
+            st.markdown(_card_html(m, _f, settled=False), unsafe_allow_html=True)
+
 with tab_lab:
     st.markdown("### Lab — test without saving")
     lab_pdf = st.file_uploader("SportyBet PDF (Lab)", type=["pdf"], label_visibility="collapsed", key="pdf_lab")
