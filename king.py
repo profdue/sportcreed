@@ -503,10 +503,12 @@ with tab_pending:
 
 with tab_perf:
     st.markdown("### Performance — prematch only")
-    st.caption("Counts of what the logic PREDICTED from prematch odds. No actual result is used here. Pending = the list, Performance = the summary of the same list.")
+    st.caption("Only matches with an actual score entered in Pending appear here. No actual = still Pending, not Performance.")
     _all = load_matches(pending_only=False)
+    # YOUR RULE: Performance = only matches with an actual score. Pending (no actual) never appears here.
+    _all = [m for m in _all if m.get("actual_home_goals") is not None and m.get("actual_away_goals") is not None]
     if not _all:
-        st.info("No saved matches yet.")
+        st.info("No matches in Performance yet. Enter an actual score in Pending and it will appear here.")
     else:
         from collections import Counter
         _v = Counter([ (m.get("decision") or m.get("verdict") or "NO BET") for m in _all ])
@@ -527,7 +529,6 @@ with tab_perf:
             st.write("A: " + ", ".join([f"{k} {v}" for k,v in _a.most_common()]))
             st.write("B: " + ", ".join([f"{k} {v}" for k,v in _b.most_common()]))
             st.write("Joint: " + ", ".join([f"{k} {v}" for k,v in _j.most_common()]))
-        st.caption("Per-match cards live in Pending only. Performance is counts, not a second list.")
         _logged = [m for m in _all if m.get("actual_home_goals") is not None and m.get("actual_away_goals") is not None]
         # Only show the actuals block AFTER you log at least one actual in Pending.
         # When 0 are logged, Performance is prediction counts only — no actuals line at all.
