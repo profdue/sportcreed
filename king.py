@@ -48,7 +48,7 @@ def _sb_available():
 def _supabase_test(url, key):
     if not url or not key:
         return (False, "NOT CONFIGURED", "Set SUPABASE_URL and SUPABASE_KEY in env / Streamlit secrets.")
-    req_url = f"{url}/rest/v1/king_matches?select=id,home_team,away_team,decision,created_at&order=id.desc&limit=1"
+    req_url = f"{url}/rest/v1/king_matches?select=id&order=id.desc&limit=1"
     req = urllib.request.Request(req_url, headers={"apikey": key, "Authorization": f"Bearer {key}", "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -301,8 +301,9 @@ def save_match(facts, filt, raw):
            "main_pick_pct": filt.get("main_pick_pct"), "picks": json.dumps(filt.get("picks") or []),
            "sections": json.dumps(filt.get("sections") or {}), "is_deleted": 0}
     if url and key:
-        ok, _, data = _sb_request("POST", "/rest/v1/king_matches", key, url, body=row)
+        ok, status, data = _sb_request("POST", "/rest/v1/king_matches", key, url, body=row)
         if ok and isinstance(data, list) and data: return data[0].get("id")
+        st.error(f"Save failed — Supabase HTTP {status}: {str(data)[:500]}")
         return None
     conn = _get_db(); cur = conn.cursor()
     cols = ",".join(row.keys()); ph = ",".join(["?"]*len(row))
