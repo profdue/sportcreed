@@ -258,7 +258,8 @@ def compute_agreement(facts):
         "main_pick_label": picks[0] if picks else "", "main_pick_decision": verdict, "main_pick_pct": strongest,
         "main_pick_key": "stronger_2plus",
         "picks": picks, "decision_reason": "; ".join(reasons) if reasons else shape_total,
-        "sections": {"a_state": a_state, "b_state": b_state, "joint_state": joint, "conn1": conn1, "conn2": conn2, "shape": shape, "shape_total": shape_total, "margin_pred": margin_pred, "lie2": lie2, "lie2_floor": lie2_floor},
+        "sections": {"a_state": a_state, "b_state": b_state, "joint_state": joint, "conn1": conn1, "conn2": conn2, "shape": shape, "shape_total": shape_total, "margin_pred": margin_pred, "lie2": lie2, "lie2_floor": lie2_floor,
+          "a_to_score": a_to_score, "b_to_score": b_to_score, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": a_2plus, "b_2plus": b_2plus, "both": both},
     }
 
 # ---------------- Storage (same shell names) ----------------
@@ -351,6 +352,38 @@ def _state_color(s):
     if s == "MIXED": return "#b54708"
     return "#475467"
 
+
+def _side_data_line(side, filt):
+    sec = filt.get("sections") or {}
+    if side == "A":
+        ts, ex, two, st = sec.get("a_to_score"), sec.get("a_exact"), sec.get("a_2plus"), filt.get("a_state")
+    else:
+        ts, ex, two, st = sec.get("b_to_score"), sec.get("b_exact"), sec.get("b_2plus"), filt.get("b_state")
+    if ts is None and not ex: return f"{side}: {st} — no numbers saved (old row, re-run PDF to see data)"
+    def _p(x): return f"{round(float(x)*100,1)}%" if x is not None else "—"
+    e0 = _p(ex[0]) if ex and len(ex) > 0 else "—"; e1 = _p(ex[1]) if ex and len(ex) > 1 else "—"
+    gap = f"{abs(round(float(ex[0])*100,1)-round(float(ex[1])*100,1)):.1f}%" if ex and len(ex) > 1 else "—"
+    if st == "CAPPED": why = "capped at 1 — 0 goals and 1 goal almost equal, 2+ is tiny, so this side is not expected to reach 2"
+    elif st == "STRONG": why = "to score is high and 1 goal beats 0 goals, so 2+ is live"
+    elif st == "WEAK": why = "to score is below a coin flip, so this side is not expected to score"
+    else: why = ""
+    return f"{side}: {st} — to score {_p(ts)}, exact 0 goals {e0}, exact 1 goal {e1} (gap {gap}), 2+ {_p(two)} — {why}"
+
+
+def _save_actual(mid, hg, ag):
+    url, key = _supabase_cfg()
+    body = {"actual_home_goals": int(hg), "actual_away_goals": int(ag)}
+    if url and key:
+        ok, status, data = _sb_request("PATCH", f"/rest/v1/king_matches?id=eq.{mid}", key, url, body=body)
+        if not ok: st.error(f"Save actual failed — HTTP {status}: {str(data)[:300]}")
+        return ok
+    conn = _get_db()
+    try: conn.execute("ALTER TABLE king_matches ADD COLUMN actual_home_goals INTEGER")
+    except Exception: pass
+    try: conn.execute("ALTER TABLE king_matches ADD COLUMN actual_away_goals INTEGER")
+    except Exception: pass
+    conn.execute("UPDATE king_matches SET actual_home_goals=?, actual_away_goals=? WHERE id=?", (int(hg), int(ag), mid)); conn.commit(); conn.close(); return True
+
 def _card_html(m, filt, settled=False):
     home = m.get("home_team") or "?"; away = m.get("away_team") or "?"
     verdict = filt.get("verdict") or filt.get("decision") or "NO BET"
@@ -388,6 +421,7 @@ def _card_html(m, filt, settled=False):
           <span style="background:#d1fadf;color:#027a48;padding:5px 10px;border-radius:999px;font-weight:700;">Joint: <span style="color:{j_c};">{filt.get('joint_state')}</span></span>
           <span style="background:#f4ebff;color:#6941c6;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
         </div>
+        <div style="margin-top:10px;color:#344054;font-size:14px;">{_side_data_line("A", filt)}<br>{_side_data_line("B", filt)}</div>
         <div style="margin-top:12px;color:#475467;">Conn1: <b style="color:{_state_color(sec.get('conn1'))};">{sec.get('conn1')}</b> &nbsp;|&nbsp; Conn2: <b style="color:{_state_color(sec.get('conn2'))};">{sec.get('conn2')}</b></div>
         <div style="margin-top:6px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{sec.get('shape_total','')}</div>
         <div style="margin-top:6px;color:#475467;">Margin: {sec.get('margin_pred','')}</div>
@@ -454,6 +488,16 @@ with tab_pending:
     for m in pending:
         filt = _filt_from_db_row(m)
         st.markdown(_card_html(m, filt, settled=False), unsafe_allow_html=True)
+        _ah = m.get("actual_home_goals"); _aa = m.get("actual_away_goals")
+        if _ah is not None and _aa is not None:
+            st.write(f"Actual (logged): {m.get('home_team')} {_ah} — {_aa} {m.get('away_team')}  ·  Predicted shape: {filt.get('predicted_shape')}")
+        c1, c2, c3 = st.columns([1, 1, 1])
+        with c1: _hg = st.number_input("Actual home goals", min_value=0, max_value=20, value=int(_ah) if _ah is not None else 0, key=f"ah_{m['id']}")
+        with c2: _ag = st.number_input("Actual away goals", min_value=0, max_value=20, value=int(_aa) if _aa is not None else 0, key=f"aa_{m['id']}")
+        with c3:
+            st.write("")
+            if st.button("Save actual score", key=f"save_actual_{m['id']}"):
+                _save_actual(m['id'], _hg, _ag); st.rerun()
         if st.button("Delete", key=f"del_{m['id']}"):
             _delete_match(m["id"]); st.rerun()
 
@@ -484,6 +528,12 @@ with tab_perf:
             st.write("B: " + ", ".join([f"{k} {v}" for k,v in _b.most_common()]))
             st.write("Joint: " + ", ".join([f"{k} {v}" for k,v in _j.most_common()]))
         st.caption("Per-match cards live in Pending only. Performance is counts, not a second list.")
+        _logged = [m for m in _all if m.get("actual_home_goals") is not None and m.get("actual_away_goals") is not None]
+        st.markdown(f"**Logged actuals:** {len(_logged)} / {len(_all)} matches have an actual score entered in Pending.")
+        if _logged:
+            st.markdown("**Predicted vs Actual (log only — never feeds the logic)**")
+            for m in _logged:
+                st.write(f"{m.get('home_team')} {m.get('actual_home_goals')} — {m.get('actual_away_goals')} {m.get('away_team')}  ·  Predicted: {m.get('predicted_shape')}  ·  Verdict: {m.get('decision') or m.get('verdict')}")
 
 with tab_lab:
     st.markdown("### Lab — test without saving")
