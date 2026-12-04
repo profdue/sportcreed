@@ -527,9 +527,11 @@ def compute_agreement(facts):
     n_in_50s = sum(1 for v in nums if 0.50 <= v < 0.60)
     lows = sorted([v for v in nums if v < 0.65])
     highs = sorted([v for v in nums if v >= 0.65])
-    # RED FLAG (Rubio): exactly 2 lows, both in the 60s, and both highs 80%+ -> NOT Under. No Bet.
+    # RED FLAG (Rubio + Ajax): exactly 2 lows, both effectively 60s (58% to 65%), and both highs 80%+ -> NOT Under. No Bet.
+    # Ajax missed the old 60% line by 1.1% (Ajax concedes 58.9%, FC Den Bosch to score 59.8%) while both highs were 90%+.
+    # 58% keeps Juventus (56.4%), Hilal (51.3%) and Al Ahli (57.0%) as Under — their lows are truly lower.
     red_flag = (len(lows) == 2 and len(highs) == 2
-                and all(0.60 <= v < 0.65 for v in lows) and all(v >= 0.80 for v in highs))
+                and all(0.58 <= v < 0.65 for v in lows) and all(v >= 0.80 for v in highs))
     if all(0.70 <= v <= 0.81 for v in nums):
         # Rule 1 — TIGHT 70s = BTTS. No number below 70%, none above 81%.
         pick, rule = "BTTS", "Rule 1 — TIGHT 70s"
