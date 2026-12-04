@@ -640,7 +640,7 @@ def _delete_match(mid):
 # ---------------- Card (colour display restored) ----------------
 def _verdict_color(v):
     v = (v or "").upper()
-    if v == "BEST": return "#0a7a3b", "#e6f7ec"
+    if v in ("BEST", "A WINS", "B WINS", "PICK"): return "#0a7a3b", "#e6f7ec"
     if v == "LEAN": return "#9a6a00", "#fff7d6"
     return "#7a1f1f", "#fdecec"
 
@@ -693,7 +693,14 @@ def _save_actual(mid, hg, ag):
 
 def _card_html(m, filt, settled=False):
     home = m.get("home_team") or "?"; away = m.get("away_team") or "?"
-    verdict = filt.get("verdict") or filt.get("decision") or "NO BET"
+    # COMPLETE logic drives the header, not Branch 1 alone:
+    # Branch 1 No Bet + Branch 2 PICK = header is the winner, never NO BET.
+    _win0 = _winner_from_sections((filt.get("sections") or {}))
+    _b1 = filt.get("joint_state") or filt.get("main_pick_decision") or "No bet"
+    if _win0.get("status") == "PICK" and _b1 in ("No bet", "NO BET", "No Bet"):
+        verdict = f"{_win0.get('side')} WINS"
+    else:
+        verdict = filt.get("verdict") or filt.get("decision") or "NO BET"
     vc, vbg = _verdict_color(verdict)
     shape = filt.get("predicted_shape") or "-"
     sec = filt.get("sections") or {}
@@ -716,7 +723,12 @@ def _card_html(m, filt, settled=False):
             if conf and conf not in txt: txt = f"{txt} · {conf}" if txt else conf
             return txt or str(pp)
         return str(pp)
-    picks_html = "".join([f"<div style='background:#f2f4f7;border-left:4px solid #6941c6;padding:8px 10px;border-radius:8px;margin:6px 0;color:#101828;'>{_pick_line(p)}</div>" for p in (filt.get("picks") or [])])
+    _raw_picks = list(filt.get("picks") or [])
+    if _win0.get("status") == "PICK" and _b1 in ("No bet", "NO BET", "No Bet"):
+        # Drop Branch 1's "THE PICK: No bet" line — complete logic has a pick, so NO BET must not show as THE PICK.
+        _raw_picks = [pp for pp in _raw_picks if "THE PICK: No bet" not in str(_pick_line(pp))]
+        _raw_picks = [f"THE PICK: {_win0.get('side')} wins (Match Winner)"] + _raw_picks
+    picks_html = "".join([f"<div style='background:#f2f4f7;border-left:4px solid #6941c6;padding:8px 10px;border-radius:8px;margin:6px 0;color:#101828;'>{_pick_line(p)}</div>" for p in _raw_picks])
     # No leading newline / indent: Markdown reads an indented block as code and shows the tail as raw HTML.
     # No <br> between the A and B lines: two stacked divs instead. No &nbsp;.
     return f"""<div style="border:1px solid #d0d5dd;border-radius:16px;overflow:hidden;margin:14px 0;background:#fff;box-shadow:0 4px 16px rgba(16,24,40,0.08);">
