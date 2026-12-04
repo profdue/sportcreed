@@ -101,15 +101,46 @@ def _lang(p):
 
 # ---------------- PDF (unchanged shell) ----------------
 LAST_PDF_ERROR = ""
+_PDF_CACHE = {}
+_NEEDED_MARKERS = ("Home Team Goals", "Away Team Goals", "Clean Sheet",
+                   "GG/NG", "Over/Under", "Teams to Score", "1X2")
+_REQUIRED_MARKERS = ("Home Team Goals", "Away Team Goals", "Clean Sheet",
+                     "Over/Under", "GG/NG", "Teams to Score")
+
 def extract_pdf_text(data: bytes) -> str:
+    """Fast PDF extract. 1) Cache by file hash: same file / rerun = no re-read.
+    2) Needed-pages only: keep pages containing a needed market; if those
+    pages hold every required market, use them and skip Corners/Bookings/
+    Players/Halves pages. 3) Full-PDF fallback if any required market is
+    missing from the kept pages, so nothing can break. Pick logic unchanged."""
     global LAST_PDF_ERROR
+    if not data:
+        return ""
+    try:
+        import hashlib
+        key = hashlib.sha256(data).hexdigest()
+    except Exception:
+        key = None
+    if key is not None and key in _PDF_CACHE:
+        return _PDF_CACHE[key]
     try:
         import fitz
         doc = fitz.open(stream=data, filetype="pdf")
-        return "\n".join([p.get_text() for p in doc])
+        pages = [pg.get_text() for pg in doc]
+        kept = [pg for pg in pages if any(m in pg for m in _NEEDED_MARKERS)]
+        kept_text = "\n".join(kept)
+        if kept and all(m in kept_text for m in _REQUIRED_MARKERS):
+            out = kept_text
+        else:
+            out = "\n".join(pages)  # fallback: full PDF
     except Exception as e:
         LAST_PDF_ERROR = str(e)
         return ""
+    if key is not None:
+        if len(_PDF_CACHE) >= 3:
+            _PDF_CACHE.pop(next(iter(_PDF_CACHE)))
+        _PDF_CACHE[key] = out
+    return out
 
 # ---------------- Parse (generic, anchored, fail-closed) ----------------
 # Real SportyBet PDF text layout (from fitz):
@@ -666,7 +697,9 @@ with tab_new:
     pdf_text = extract_pdf_text(pdf.getvalue()) if pdf is not None else ""
     if pdf is not None and not pdf_text.strip() and LAST_PDF_ERROR:
         st.warning("Could not read this PDF. Reason: " + LAST_PDF_ERROR)
-    raw_in = st.text_area("Input (fallback — paste SportyBet page text)", height=280, label_visibility="collapsed", placeholder="Paste SportyBet page text here only if you have no PDF", value=pdf_text)
+    # Paste box stays EMPTY unless you paste: putting the whole PDF text in
+    # it re-sends ~14 pages on every rerun and re-triggers extraction.
+    raw_in = st.text_area("Input (fallback — paste SportyBet page text)", height=120, label_visibility="collapsed", placeholder="Paste SportyBet page text here only if you have no PDF", key="paste_new")
     run_text = (pdf_text.strip() if pdf_text.strip() else raw_in.strip())
     if st.button("Run BEST", type="primary") and run_text:
         facts = parse_filter_data(run_text.strip()); filt = compute_agreement(facts)
@@ -700,7 +733,14 @@ with tab_new:
 with tab_pending:
     st.markdown("### Pending matches (from Supabase king_matches — prematch only)")
     st.caption("Only matches with NO actual score yet. Once you save an actual score, the match leaves Pending and moves to Performance.")
-    pending = [m for m in load_matches(pending_only=True) if m.get("actual_home_goals") is None or m.get("actual_away_goals") is None]
+    _pending_loaded = bool(st.session_state.get("show_pending"))
+    if not _pending_loaded:
+        if st.button("Load Pending matches", key="load_pending"):
+            st.session_state["show_pending"] = True; st.rerun()
+        st.info("Pending is not loaded until you press Load — New does not wait on it.")
+        pending = []
+    else:
+        pending = [m for m in load_matches(pending_only=True) if m.get("actual_home_goals") is None or m.get("actual_away_goals") is None]
     if pending:
         if st.button("Remove duplicate rows — keep newest per fixture", key="dedup_pending"):
             _seen = {}; _dups = []
@@ -711,7 +751,7 @@ with tab_pending:
             for _did in _dups: _delete_match(_did)
             st.success(f"Removed {len(_dups)} duplicate row(s), kept the newest per fixture.") if _dups else st.info("No duplicates found.")
             st.rerun()
-    if not pending: st.info("No pending matches.")
+    if not pending and _pending_loaded: st.info("No pending matches.")
     for m in pending:
         filt = _filt_from_db_row(m)
         st.markdown(_card_html(m, filt, settled=False), unsafe_allow_html=True)
@@ -731,12 +771,19 @@ with tab_pending:
 with tab_perf:
     st.markdown("### Performance — prematch only")
     st.caption("Matches that left Pending because an actual score was entered. Pending = no actual yet, Performance = actual entered.")
-    _all = load_matches(pending_only=False)
+    _perf_loaded = bool(st.session_state.get("show_perf"))
+    if not _perf_loaded:
+        if st.button("Load Performance", key="load_perf"):
+            st.session_state["show_perf"] = True; st.rerun()
+        st.info("Performance is not loaded until you press Load — New does not wait on it.")
+        _all = []
+    else:
+        _all = load_matches(pending_only=False)
     # YOUR RULE: Performance = only matches with an actual score. Pending (no actual) never appears here.
     _all = [m for m in _all if m.get("actual_home_goals") is not None and m.get("actual_away_goals") is not None]
-    if not _all:
+    if not _all and _perf_loaded:
         st.info("No matches in Performance yet. Enter an actual score in Pending and it will appear here.")
-    else:
+    elif _perf_loaded:
         from collections import Counter
         _v = Counter([ (m.get("decision") or m.get("verdict") or "NO BET") for m in _all ])
         _s = Counter([ (m.get("predicted_shape") or "-") for m in _all ])
@@ -771,7 +818,7 @@ with tab_lab:
     lab_pdf_text = extract_pdf_text(lab_pdf.getvalue()) if lab_pdf is not None else ""
     if lab_pdf is not None and not lab_pdf_text.strip() and LAST_PDF_ERROR:
         st.warning("Could not read this PDF. Reason: " + LAST_PDF_ERROR)
-    text_in = st.text_area("Text dump (fallback — paste if no PDF)", height=340, label_visibility="collapsed", key="lab_input")
+    text_in = st.text_area("Text dump (fallback — paste if no PDF)", height=120, label_visibility="collapsed", key="lab_input")
     if lab_pdf_text.strip(): text_in = lab_pdf_text
     if text_in.strip():
         facts = parse_filter_data(text_in.strip()); filt = compute_agreement(facts)
