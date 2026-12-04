@@ -393,6 +393,33 @@ def parse_filter_data(text):
 # Step 5 — Verdict: Rule 1 -> BTTS | Rule 2/3 -> UNDER 3.5 | Neither -> NO BET.
 # LABEL (not a pick, not a combination, does not mean + anything): when the pick is BTTS, attach "Both, by 1".
 # Old v4 OPEN / COIN FLIP / CLOSED connection logic is REPLACED and is no longer the logic.
+
+# ---------------- Match Winner — STRICTLY SEPARATE logic ----------------
+# Does NOT touch the BTTS / Under 3.5 pick. Does NOT change verdict, BEST/LEAN, or Performance grading of the main pick.
+# Rule: one side to score >= 80% AND to-score gap >= 20 AND concedes gap >= 20 -> that side wins.
+# CLOSE TO 20: candidate >= 80% AND both gaps >= 15 but NOT both >= 20 -> flagged, still NO pick.
+def _match_winner(a_to_score, b_to_score, a_concedes, b_concedes):
+    try:
+        a = float(a_to_score); b = float(b_to_score); ac = float(a_concedes); bc = float(b_concedes)
+    except Exception:
+        return {"status": "NO PICK", "side": None, "to_score_gap": None, "concedes_gap": None, "line": "Match Winner: No pick — 4 numbers missing."}
+    to_gap = abs(a - b) * 100.0
+    co_gap = abs(bc - ac) * 100.0
+    cand = "A" if a >= b else "B"
+    cand_val = a if cand == "A" else b
+    if cand_val >= 0.80 and to_gap >= 20 and co_gap >= 20:
+        return {"status": "PICK", "side": cand, "to_score_gap": to_gap, "concedes_gap": co_gap,
+                "line": f"Match Winner: {cand} wins — to score {_pct(cand_val)}%, to-score gap {to_gap:.1f}, concedes gap {co_gap:.1f}."}
+    if cand_val >= 0.80 and to_gap >= 15 and co_gap >= 15:
+        return {"status": "CLOSE TO 20", "side": cand, "to_score_gap": to_gap, "concedes_gap": co_gap,
+                "line": f"Match Winner: CLOSE TO 20 — {cand} ({to_gap:.1f} / {co_gap:.1f}) — No pick, both gaps just below 20."}
+    return {"status": "NO PICK", "side": cand if cand_val >= 0.80 else None, "to_score_gap": to_gap, "concedes_gap": co_gap,
+            "line": f"Match Winner: No pick — to-score gap {to_gap:.1f}, concedes gap {co_gap:.1f}."}
+
+def _winner_from_sections(sec):
+    sec = sec or {}
+    return _match_winner(sec.get("a_over05"), sec.get("b_over05"), sec.get("a_concedes"), sec.get("b_concedes"))
+
 def compute_agreement(facts):
     # Normalize every market first. Never raw. Never average A and B.
     n1x2 = _norm(facts.get("odds_1x2")) if facts.get("odds_1x2") else None
@@ -433,7 +460,7 @@ def compute_agreement(facts):
     if None in nums:
         missing = [n for n, v in [("A to score (A Over 0.5 / Home Team Goals 0)", a_over05), ("B to score (B Over 0.5 / Away Team Goals 0)", b_over05), ("A concedes (Home Team Clean Sheet Yes)", a_concedes), ("B concedes (Away Team Clean Sheet Yes)", b_concedes)] if v is None]
         picks_missing = [f"THE PICK: No bet — market missing — Missing: {', '.join(missing)}. Parser refused to guess."]
-        return {"decision": "NO BET", "verdict": "No bet", "branch": "No bet", "a_state": "MIXED", "b_state": "MIXED", "joint_state": "No bet", "conn1": "MIXED", "conn2": "MIXED", "a_to_score": a_to_score, "b_to_score": b_to_score, "a_2plus": a_2plus, "b_2plus": b_2plus, "both": both_tts, "only_home": (n_tts[1] if n_tts and len(n_tts) >= 4 else None), "only_away": (n_tts[2] if n_tts and len(n_tts) >= 4 else None), "none_p": (n_tts[0] if n_tts and len(n_tts) >= 4 else None), "over25": over25, "lead2_yes": lead2_yes, "lead2_home": None, "lead2_away": None, "lie_2": 0, "lie2": None, "lie2_floor": None, "joint_survives_split": False, "joint_split_reasons": [], "predicted_shape": "Missing market", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "label": None, "margin_pred": "-", "has_winning_margin": False, "strongest": None, "stronger_side": "No bet", "main_pick_label": picks_missing[0], "main_pick_decision": "No bet", "main_pick_pct": None, "main_pick_key": "no_bet_missing", "picks": picks_missing, "decision_reason": "Missing: " + ", ".join(missing), "sections": {"a_state": "MIXED", "b_state": "MIXED", "joint_state": "No bet", "conn1": "MIXED", "conn2": "MIXED", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "-", "lie2": None, "lie2_floor": None, "a_to_score": a_to_score, "b_to_score": b_to_score, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": a_2plus, "b_2plus": b_2plus, "both": both_tts, "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes, "a_3plus": a_3plus, "b_3plus": b_3plus, "added_3plus": added_3plus, "expected_over25": None, "added_flag": "missing", "both_agree": "unknown", "lie_note": "unknown", "clean_source": clean_source, "do_not": "Everything", "label": None, "rule": "Missing market", "four_numbers": nums}}
+        return {"decision": "NO BET", "verdict": "No bet", "branch": "No bet", "a_state": "MIXED", "b_state": "MIXED", "joint_state": "No bet", "conn1": "MIXED", "conn2": "MIXED", "a_to_score": a_to_score, "b_to_score": b_to_score, "a_2plus": a_2plus, "b_2plus": b_2plus, "both": both_tts, "only_home": (n_tts[1] if n_tts and len(n_tts) >= 4 else None), "only_away": (n_tts[2] if n_tts and len(n_tts) >= 4 else None), "none_p": (n_tts[0] if n_tts and len(n_tts) >= 4 else None), "over25": over25, "lead2_yes": lead2_yes, "lead2_home": None, "lead2_away": None, "lie_2": 0, "lie2": None, "lie2_floor": None, "joint_survives_split": False, "joint_split_reasons": [], "predicted_shape": "Missing market", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "label": None, "margin_pred": "-", "has_winning_margin": False, "strongest": None, "stronger_side": "No bet", "main_pick_label": picks_missing[0], "main_pick_decision": "No bet", "main_pick_pct": None, "main_pick_key": "no_bet_missing", "match_winner": _match_winner(a_over05, b_over05, a_concedes, b_concedes), "match_winner_status": "NO PICK", "match_winner_side": None, "picks": picks_missing, "decision_reason": "Missing: " + ", ".join(missing), "sections": {"a_state": "MIXED", "b_state": "MIXED", "joint_state": "No bet", "conn1": "MIXED", "conn2": "MIXED", "shape": "Missing market", "shape_total": "Missing: " + ", ".join(missing), "margin_pred": "-", "lie2": None, "lie2_floor": None, "a_to_score": a_to_score, "b_to_score": b_to_score, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": a_2plus, "b_2plus": b_2plus, "both": both_tts, "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes, "a_3plus": a_3plus, "b_3plus": b_3plus, "added_3plus": added_3plus, "expected_over25": None, "added_flag": "missing", "both_agree": "unknown", "lie_note": "unknown", "clean_source": clean_source, "do_not": "Everything", "label": None, "rule": "Missing market", "four_numbers": nums}}
     # ---- SHAPE from the range of all 4 ----
     lo, hi = min(nums), max(nums)
     spread = hi - lo
@@ -506,13 +533,13 @@ def compute_agreement(facts):
         "margin_pred": "-", "has_winning_margin": bool(facts.get("odds_winning_margin")),
         "strongest": main_pct, "stronger_side": pick,
         "main_pick_label": picks[0] if picks else "", "main_pick_decision": verdict, "main_pick_pct": main_pct,
-        "main_pick_key": main_key,
+        "main_pick_key": main_key, "match_winner": _match_winner(a_over05, b_over05, a_concedes, b_concedes), "match_winner_status": _match_winner(a_over05, b_over05, a_concedes, b_concedes)["status"], "match_winner_side": _match_winner(a_over05, b_over05, a_concedes, b_concedes)["side"],
         "picks": picks, "decision_reason": f"{pick} — {rule}. {nums_txt}",
         "sections": {"a_state": shape, "b_state": shape, "joint_state": pick, "conn1": shape, "conn2": shape, "shape": shape, "shape_total": shape_total, "margin_pred": "-", "lie2": None, "lie2_floor": None,
           "a_to_score": a_to_score, "b_to_score": b_to_score, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": a_2plus, "b_2plus": b_2plus, "both": both_tts,
           "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes,
           "a_3plus": a_3plus, "b_3plus": b_3plus, "added_3plus": added_3plus, "expected_over25": None, "added_flag": "not used — new logic uses 4 numbers only",
-          "both_agree": "not used — new logic uses 4 numbers only", "lie_note": "not used — new logic uses 4 numbers only", "clean_source": clean_source, "do_not": do_not, "label": shape_label, "rule": rule, "four_numbers": nums},
+          "both_agree": "not used — new logic uses 4 numbers only", "lie_note": "not used — new logic uses 4 numbers only", "clean_source": clean_source, "do_not": do_not, "label": shape_label, "rule": rule, "four_numbers": nums, "match_winner": _match_winner(a_over05, b_over05, a_concedes, b_concedes)},
     }
 
 
@@ -536,7 +563,10 @@ def _as_dict(v):
 
 def _filt_from_db_row(m):
     picks = _as_list(m.get("picks"))
+    _sec = _as_dict(m.get("sections"))
+    _win = _winner_from_sections(_sec)
     return {"decision": m.get("decision") or "NO BET", "verdict": m.get("decision") or "NO BET",
+            "match_winner": _win, "match_winner_status": _win["status"], "match_winner_side": _win["side"],
             "a_state": m.get("a_state"), "b_state": m.get("b_state"), "joint_state": m.get("joint_state"),
             "predicted_shape": m.get("predicted_shape"), "main_pick_label": m.get("main_pick_label") or (_as_list(m.get("picks"))[0].get("label") if _as_list(m.get("picks")) and isinstance(_as_list(m.get("picks"))[0], dict) else m.get("main_pick_label")),
             "main_pick_decision": m.get("main_pick_decision"), "main_pick_pct": m.get("main_pick_pct"),
@@ -690,6 +720,7 @@ def _card_html(m, filt, settled=False):
 <div style="margin-top:6px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{sec.get('shape_total','')}</div>
 <div style="margin-top:6px;color:#475467;">Margin: {sec.get('margin_pred','')}</div>
 <div style="margin-top:10px;">{picks_html}</div>
+<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Match Winner — separate logic, does not change the pick above:</b> {_winner_from_sections(sec)["line"]}</div>
 </div>
 </div>"""
 
@@ -697,6 +728,19 @@ def _card_html(m, filt, settled=False):
 # ---------------- Performance card ----------------
 # Completed match only. Shows a snippet of the prematch card + the input (actual) score
 # + post-analysis data. Actual is log only — never feeds the logic.
+
+def _perf_winner_note(win, ah_i, aa_i):
+    # Grade ONLY the Match Winner pick against the actual. Post-analysis only. Never feeds logic.
+    if not win or win.get("status") != "PICK":
+        return ""
+    side = win.get("side")
+    actual = "A" if ah_i > aa_i else ("B" if aa_i > ah_i else "Draw")
+    if actual == "Draw":
+        return " Result: Draw — winner pick did not win (side did not lose)."
+    if actual == side:
+        return f" Result: WIN — {side} won."
+    return f" Result: LOSS — {actual} won, not {side}."
+
 def _perf_card_html(m, filt):
     home = m.get("home_team") or "?"; away = m.get("away_team") or "?"
     sec = filt.get("sections") or {}
@@ -749,6 +793,7 @@ def _perf_card_html(m, filt):
 <div style="margin-top:10px;color:#344054;font-size:14px;">{_side_data_line("A", filt)}</div>
 <div style="color:#344054;font-size:14px;">{_side_data_line("B", filt)}</div>
 <div style="margin-top:10px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{nums_line}</div>
+<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Match Winner — separate logic, does not change the pick above:</b> {_winner_from_sections(sec)["line"]}{_perf_winner_note(_winner_from_sections(sec), ah_i, aa_i)}</div>
 <div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Post-analysis (actual is log only):</b> Total {total} | BTTS {'Yes' if btts_actual else 'No'} | Under 3.5 {'Yes' if under35_actual else 'No'}</div>
 <div style="background:#f2f4f7;border-radius:10px;padding:0 12px 10px 12px;color:#101828;">{grade_note}</div>
 </div>
