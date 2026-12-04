@@ -277,7 +277,7 @@ def _filt_from_db_row(m):
     picks = _as_list(m.get("picks"))
     return {"decision": m.get("decision") or "NO BET", "verdict": m.get("decision") or "NO BET",
             "a_state": m.get("a_state"), "b_state": m.get("b_state"), "joint_state": m.get("joint_state"),
-            "predicted_shape": m.get("predicted_shape"), "main_pick_label": m.get("main_pick_label"),
+            "predicted_shape": m.get("predicted_shape"), "main_pick_label": m.get("main_pick_label") or (_as_list(m.get("picks"))[0].get("label") if _as_list(m.get("picks")) and isinstance(_as_list(m.get("picks"))[0], dict) else m.get("main_pick_label")),
             "main_pick_decision": m.get("main_pick_decision"), "main_pick_pct": m.get("main_pick_pct"),
             "picks": picks, "sections": _as_dict(m.get("sections"))}
 
@@ -351,7 +351,23 @@ def _card_html(m, filt, settled=False):
     shape = filt.get("predicted_shape") or "-"
     sec = filt.get("sections") or {}
     a_c = _state_color(filt.get("a_state")); b_c = _state_color(filt.get("b_state")); j_c = _state_color(filt.get("joint_state"))
-    picks_html = "".join([f"<div style='background:#f2f4f7;border-left:4px solid #6941c6;padding:8px 10px;border-radius:8px;margin:6px 0;color:#101828;'>{p}</div>" for p in (filt.get("picks") or [])])
+    # Picks: old format is dicts with many junk fields. Show ONLY relevant info:
+    # label + pct + decision + confidence. Hide a_pct, b_pct, avg_pct, league_pct, is_main,
+    # is_implied, implied_note, category_key, field, outcome — they mean nothing on the card.
+    def _pick_line(pp):
+        if isinstance(pp, dict):
+            label = pp.get('label') or pp.get('main_pick_label') or ''
+            pct_v = pp.get('pct')
+            dec = pp.get('decision') or ''
+            conf = pp.get('confidence') or ''
+            parts = [label]
+            if pct_v is not None: parts.append(f"{pct_v}%")
+            if dec: parts.append(dec)
+            txt = " — ".join([x for x in parts if x])
+            if conf and conf not in txt: txt = f"{txt} · {conf}" if txt else conf
+            return txt or str(pp)
+        return str(pp)
+    picks_html = "".join([f"<div style='background:#f2f4f7;border-left:4px solid #6941c6;padding:8px 10px;border-radius:8px;margin:6px 0;color:#101828;'>{_pick_line(p)}</div>" for p in (filt.get("picks") or [])])
     return f"""
     <div style="border:1px solid #d0d5dd;border-radius:16px;overflow:hidden;margin:14px 0;background:#fff;box-shadow:0 4px 16px rgba(16,24,40,0.08);">
       <div style="background:linear-gradient(90deg,#101828,#6941c6,#12b76a);padding:14px 18px;color:#fff;display:flex;justify-content:space-between;align-items:center;">
@@ -377,7 +393,7 @@ st.set_page_config(page_title="KING", layout="wide")
 st.markdown("<style>.stApp{background:linear-gradient(180deg,#f9fafb 0%,#eef4ff 100%);} h1{color:#101828;} .stTabs [data-baseweb=\"tab\"]{font-weight:700;} div[data-testid=\"stButton\"] button{background:#6941c6;color:#fff;border:none;} div[data-testid=\"stButton\"] button:hover{background:#53389e;color:#fff;}</style>", unsafe_allow_html=True)
 st.title("KING")
 st.caption("Prematch only. Normalize → A → B → Connection 1 → Connection 2 → Joint, split → Arithmetic check → Shape → Verdict.")
-tab_new, tab_pending, tab_lab, tab_supabase = st.tabs(["New", "Saved", "Lab", "Supabase"])
+tab_new, tab_pending, tab_lab, tab_supabase = st.tabs(["New", "Pending", "Lab", "Supabase"])
 with tab_new:
     pdf = st.file_uploader("SportyBet PDF", type=["pdf"], label_visibility="collapsed", key="pdf_new")
     pdf_text = extract_pdf_text(pdf.getvalue()) if pdf is not None else ""
@@ -403,7 +419,7 @@ with tab_new:
         tmp = {"home_team": facts.get("home_team"), "away_team": facts.get("away_team")}
         st.markdown(_card_html(tmp, filt, settled=False), unsafe_allow_html=True)
         if filt.get("decision") == "BET":
-            if ev.get("auto_save_msg"): st.success(ev["auto_save_msg"] + " Open Saved to see it.")
+            if ev.get("auto_save_msg"): st.success(ev["auto_save_msg"] + " Open Pending to see it.")
         else:
             st.info("No Main — not auto-saved. Save it anyway for monitoring?")
             if ev.get("stored_msg"): st.success(ev["stored_msg"])
@@ -415,7 +431,7 @@ with tab_new:
                     st.session_state["last_eval"]["stored_msg"] = f"Stored — saved to Pending (id {mid}) in Supabase king_matches."
                 st.rerun()
 with tab_pending:
-    st.markdown("### Saved matches (from Supabase king_matches — prematch only)")
+    st.markdown("### Pending matches (from Supabase king_matches — prematch only)")
     pending = load_matches(pending_only=True)
     if pending:
         if st.button("Remove duplicate rows — keep newest per fixture", key="dedup_pending"):
@@ -427,7 +443,7 @@ with tab_pending:
             for _did in _dups: _delete_match(_did)
             st.success(f"Removed {len(_dups)} duplicate row(s), kept the newest per fixture.") if _dups else st.info("No duplicates found.")
             st.rerun()
-    if not pending: st.info("No saved matches.")
+    if not pending: st.info("No pending matches.")
     for m in pending:
         filt = _filt_from_db_row(m)
         st.markdown(_card_html(m, filt, settled=False), unsafe_allow_html=True)
