@@ -327,25 +327,54 @@ def _delete_match(mid):
         _sb_request("DELETE", f"/rest/v1/king_matches?id=eq.{mid}", key, url); return
     conn = _get_db(); conn.execute("UPDATE king_matches SET is_deleted=1 WHERE id=?", (mid,)); conn.commit(); conn.close()
 
-# ---------------- Card (same UI/UX display as before) ----------------
+# ---------------- Card (colour display restored) ----------------
+def _verdict_color(v):
+    v = (v or "").upper()
+    if v == "BEST": return "#0a7a3b", "#e6f7ec"
+    if v == "LEAN": return "#9a6a00", "#fff7d6"
+    return "#7a1f1f", "#fdecec"
+
+def _state_color(s):
+    s = (s or "").upper()
+    if s == "STRONG": return "#0a7a3b"
+    if s == "WEAK": return "#b42318"
+    if s == "CAPPED": return "#b54708"
+    if "OPEN" in s: return "#0a7a3b"
+    if s == "CLOSED": return "#b42318"
+    if s == "MIXED": return "#b54708"
+    return "#475467"
+
 def _card_html(m, filt, settled=False):
     home = m.get("home_team") or "?"; away = m.get("away_team") or "?"
     verdict = filt.get("verdict") or filt.get("decision") or "NO BET"
+    vc, vbg = _verdict_color(verdict)
     shape = filt.get("predicted_shape") or "-"
     sec = filt.get("sections") or {}
-    picks_html = "".join([f"<div>• {p}</div>" for p in (filt.get("picks") or [])])
+    a_c = _state_color(filt.get("a_state")); b_c = _state_color(filt.get("b_state")); j_c = _state_color(filt.get("joint_state"))
+    picks_html = "".join([f"<div style='background:#f2f4f7;border-left:4px solid #6941c6;padding:8px 10px;border-radius:8px;margin:6px 0;color:#101828;'>{p}</div>" for p in (filt.get("picks") or [])])
     return f"""
-    <div style="border:1px solid #ddd;border-radius:12px;padding:16px;margin:12px 0;background:#fff;">
-      <div style="font-size:20px;font-weight:700;">{home} vs {away}</div>
-      <div style="margin-top:6px;"><b>Verdict:</b> {verdict} &nbsp;|&nbsp; <b>Shape:</b> {shape}</div>
-      <div style="margin-top:6px;">A: {filt.get('a_state')} &nbsp;|&nbsp; B: {filt.get('b_state')} &nbsp;|&nbsp; Joint: {filt.get('joint_state')} &nbsp;|&nbsp; Conn1: {sec.get('conn1')} &nbsp;|&nbsp; Conn2: {sec.get('conn2')}</div>
-      <div style="margin-top:6px;">{sec.get('shape_total','')}</div>
-      <div style="margin-top:6px;">Margin: {sec.get('margin_pred','')}</div>
-      <div style="margin-top:8px;">{picks_html}</div>
+    <div style="border:1px solid #d0d5dd;border-radius:16px;overflow:hidden;margin:14px 0;background:#fff;box-shadow:0 4px 16px rgba(16,24,40,0.08);">
+      <div style="background:linear-gradient(90deg,#101828,#6941c6,#12b76a);padding:14px 18px;color:#fff;display:flex;justify-content:space-between;align-items:center;">
+        <div style="font-size:20px;font-weight:800;">{home} <span style="opacity:.7;font-weight:400;">vs</span> {away}</div>
+        <div style="background:{vbg};color:{vc};padding:6px 12px;border-radius:999px;font-weight:800;font-size:13px;">{verdict}</div>
+      </div>
+      <div style="padding:16px 18px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <span style="background:#eef4ff;color:#3538cd;padding:5px 10px;border-radius:999px;font-weight:700;">A: <span style="color:{a_c};">{filt.get('a_state')}</span></span>
+          <span style="background:#fef0c7;color:#b54708;padding:5px 10px;border-radius:999px;font-weight:700;">B: <span style="color:{b_c};">{filt.get('b_state')}</span></span>
+          <span style="background:#d1fadf;color:#027a48;padding:5px 10px;border-radius:999px;font-weight:700;">Joint: <span style="color:{j_c};">{filt.get('joint_state')}</span></span>
+          <span style="background:#f4ebff;color:#6941c6;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
+        </div>
+        <div style="margin-top:12px;color:#475467;">Conn1: <b style="color:{_state_color(sec.get('conn1'))};">{sec.get('conn1')}</b> &nbsp;|&nbsp; Conn2: <b style="color:{_state_color(sec.get('conn2'))};">{sec.get('conn2')}</b></div>
+        <div style="margin-top:6px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{sec.get('shape_total','')}</div>
+        <div style="margin-top:6px;color:#475467;">Margin: {sec.get('margin_pred','')}</div>
+        <div style="margin-top:10px;">{picks_html}</div>
+      </div>
     </div>"""
 
 # ---------------- UI (same tabs / layout as before) ----------------
 st.set_page_config(page_title="KING", layout="wide")
+st.markdown("<style>.stApp{background:linear-gradient(180deg,#f9fafb 0%,#eef4ff 100%);} h1{color:#101828;} .stTabs [data-baseweb=\"tab\"]{font-weight:700;} div[data-testid=\"stButton\"] button{background:#6941c6;color:#fff;border:none;} div[data-testid=\"stButton\"] button:hover{background:#53389e;color:#fff;}</style>", unsafe_allow_html=True)
 st.title("KING")
 st.caption("Prematch only. Normalize → A → B → Connection 1 → Connection 2 → Joint, split → Arithmetic check → Shape → Verdict.")
 tab_new, tab_pending, tab_lab, tab_supabase = st.tabs(["New", "Saved", "Lab", "Supabase"])
