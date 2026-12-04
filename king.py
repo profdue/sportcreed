@@ -693,6 +693,68 @@ def _card_html(m, filt, settled=False):
 </div>
 </div>"""
 
+
+# ---------------- Performance card ----------------
+# Completed match only. Shows a snippet of the prematch card + the input (actual) score
+# + post-analysis data. Actual is log only — never feeds the logic.
+def _perf_card_html(m, filt):
+    home = m.get("home_team") or "?"; away = m.get("away_team") or "?"
+    sec = filt.get("sections") or {}
+    pick = filt.get("joint_state") or m.get("branch") or filt.get("main_pick_decision") or "-"
+    shape = filt.get("predicted_shape") or "-"
+    rule = sec.get("rule") or "-"
+    ah = m.get("actual_home_goals"); aa = m.get("actual_away_goals")
+    try: ah_i, aa_i = int(ah), int(aa)
+    except Exception: ah_i, aa_i = 0, 0
+    total = ah_i + aa_i
+    btts_actual = (ah_i > 0 and aa_i > 0)
+    under35_actual = (total <= 3)
+    # Grade the pick against the actual — post-analysis only.
+    if pick == "BTTS":
+        grade, gbg, gfg = ("WIN", "#d1fadf", "#027a48") if btts_actual else ("LOSS", "#fdecec", "#b42318")
+        grade_note = "BTTS — both scored." if btts_actual else "BTTS — one side scored 0."
+    elif pick == "Under 3.5":
+        grade, gbg, gfg = ("WIN", "#d1fadf", "#027a48") if under35_actual else ("LOSS", "#fdecec", "#b42318")
+        grade_note = f"Under 3.5 — total {total}." if under35_actual else f"Under 3.5 — total {total}, over."
+    elif "RED FLAG" in (shape or "").upper() or "RED FLAG" in (rule or "").upper():
+        if not under35_actual:
+            grade, gbg, gfg = "RED FLAG SAVED", "#d1fadf", "#027a48"
+            grade_note = f"Red Flag — No Bet saved an Under loss. Total {total}."
+        else:
+            grade, gbg, gfg = "RED FLAG — NO BET", "#f2f4f7", "#344054"
+            grade_note = f"Red Flag — No Bet by the guard. Under would have won (total {total})."
+    else:
+        grade, gbg, gfg = "NO BET", "#f2f4f7", "#344054"
+        grade_note = "No pick to grade — log only."
+    # 4 numbers from stored sections (old rows may not have them).
+    _n = [sec.get("a_over05"), sec.get("b_over05"), sec.get("a_concedes"), sec.get("b_concedes")]
+    if all(v is not None for v in _n):
+        nums_line = f"A to score {_pct(_n[0])}%, B to score {_pct(_n[1])}%, A concedes {_pct(_n[2])}%, B concedes {_pct(_n[3])}%"
+    else:
+        nums_line = sec.get("shape_total") or ""
+    return f"""<div style="border:1px solid #d0d5dd;border-radius:16px;overflow:hidden;margin:14px 0;background:#fff;box-shadow:0 4px 16px rgba(16,24,40,0.08);">
+<div style="background:linear-gradient(90deg,#101828,#6941c6,#12b76a);padding:14px 18px;color:#fff;display:flex;justify-content:space-between;align-items:center;">
+<div style="font-size:20px;font-weight:800;">{home} <span style="opacity:.7;font-weight:400;">vs</span> {away}</div>
+<div style="display:flex;gap:8px;align-items:center;">
+<span style="background:#fff;color:#101828;padding:6px 12px;border-radius:999px;font-weight:800;font-size:15px;">Actual {ah_i} — {aa_i}</span>
+<span style="background:{gbg};color:{gfg};padding:6px 12px;border-radius:999px;font-weight:800;font-size:13px;">{grade}</span>
+</div>
+</div>
+<div style="padding:16px 18px;">
+<div style="display:flex;gap:8px;flex-wrap:wrap;">
+<span style="background:#eef4ff;color:#3538cd;padding:5px 10px;border-radius:999px;font-weight:700;">Pick: {pick}</span>
+<span style="background:#f4ebff;color:#6941c6;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
+<span style="background:#fffaeb;color:#b54708;padding:5px 10px;border-radius:999px;font-weight:700;">Rule: {rule}</span>
+</div>
+<div style="margin-top:10px;color:#344054;font-size:14px;">{_side_data_line("A", filt)}</div>
+<div style="color:#344054;font-size:14px;">{_side_data_line("B", filt)}</div>
+<div style="margin-top:10px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{nums_line}</div>
+<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Post-analysis (actual is log only):</b> Total {total} | BTTS {'Yes' if btts_actual else 'No'} | Under 3.5 {'Yes' if under35_actual else 'No'}</div>
+<div style="background:#f2f4f7;border-radius:10px;padding:0 12px 10px 12px;color:#101828;">{grade_note}</div>
+</div>
+</div>"""
+
+
 # ---------------- UI (same tabs / layout as before) ----------------
 st.set_page_config(page_title="KING", layout="wide")
 st.markdown("<style>.stApp{background:linear-gradient(180deg,#f9fafb 0%,#eef4ff 100%);} h1{color:#101828;} .stTabs [data-baseweb=\"tab\"]{font-weight:700;} div[data-testid=\"stButton\"] button{background:#6941c6;color:#fff;border:none;} div[data-testid=\"stButton\"] button:hover{background:#53389e;color:#fff;}</style>", unsafe_allow_html=True)
@@ -811,13 +873,13 @@ with tab_perf:
             st.write("B: " + ", ".join([f"{k} {v}" for k,v in _b.most_common()]))
             st.write("Joint: " + ", ".join([f"{k} {v}" for k,v in _j.most_common()]))
         _logged = [m for m in _all if m.get("actual_home_goals") is not None and m.get("actual_away_goals") is not None]
-        # Only show the actuals block AFTER you log at least one actual in Pending.
-        # When 0 are logged, Performance is prediction counts only — no actuals line at all.
+        # Completed matches as display cards: prematch snippet + input (actual) score + post-analysis.
+        # Actual is log only — never feeds the logic.
         if _logged:
-            st.markdown(f"**Logged actuals:** {len(_logged)} / {len(_all)} matches have an actual score entered in Pending.")
-            st.markdown("**Predicted vs Actual (log only — never feeds the logic)**")
+            st.markdown(f"**Completed:** {len(_logged)} / {len(_all)} matches have an actual score entered in Pending.")
             for m in _logged:
-                st.write(f"{m.get('home_team')} {m.get('actual_home_goals')} — {m.get('actual_away_goals')} {m.get('away_team')}  ·  Predicted: {m.get('predicted_shape')}  ·  Verdict: {m.get('decision') or m.get('verdict')}")
+                _pf = _filt_from_db_row(m)
+                st.markdown(_perf_card_html(m, _pf), unsafe_allow_html=True)
 
 with tab_lab:
     st.markdown("### Lab — test without saving")
