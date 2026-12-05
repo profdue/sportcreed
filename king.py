@@ -2,6 +2,7 @@
 """
 king.py — Prematch only.
 Logic SOCCERSTATKING LOGIC — Tight 70s = BTTS. 50s number = Under 3.5. Neither = No Bet.
+Over 1.5 (separate): P(total 0-1) from Home/Away Team Goals below 30% + clear favourite top = Over 1.5. Else No Bet.
 No BEST. No LEAN. No NO BET counting. One question: Can both sides score?
 Rule: Anything you cannot explain with prematch data alone is not a logic for prediction.
 No final score. No goal times. No held/broke. No settled.
@@ -504,6 +505,50 @@ def compute_agreement(facts):
     nums = [a_over05, b_over05, a_concedes, b_concedes]
     _hn = facts.get("home_team") or "A"; _an = facts.get("away_team") or "B"
     nums_txt = f"{_hn} to score {_pct(a_over05)}%, {_an} to score {_pct(b_over05)}%, {_hn} concedes {_pct(a_concedes)}%, {_an} concedes {_pct(b_concedes)}%"
+    # ---- OVER 1.5 (separate branch, does not change Branch 1 pick) ----
+    # Step 1 — Team Goals: P(total 0-1) = P(Home 0)*P(Away 0) + P(Home 0)*P(Away 1) + P(Home 1)*P(Away 0).
+    #   P(Home 0) = normalised Home Team Goals 0. P(Home 1) = normalised Home Team Goals 1. Same for Away.
+    #   If P(total 0-1) < 30%, Over 1.5 candidate. If >= 30%, No Bet.
+    # Step 2 — Top: 1X2 must have a clear favourite. Favourite = lowest 1X2 odd.
+    #   Clear = favourite odd <= 2.10 AND gap to second-lowest 1X2 odd >= 1.00.
+    #   Contested / weak top (no clear favourite) = No Bet, even if Step 1 says Over 1.5.
+    #   Example: Tottenham 1.83 / 3.82 / 4.72, P(total 0-1) 24.4% -> Over 1.5, actual 1-1.
+    over15_p01 = None; over15_p2plus = None; over15_top_clear = None; over15_top_reason = ""
+    over15_pick = "No bet"; over15_rule = "Over 1.5 — not enough data"
+    if n_exact_a is not None and n_exact_b is not None and len(n_exact_a) >= 2 and len(n_exact_b) >= 2:
+        _pa0 = n_exact_a[0]; _pa1 = n_exact_a[1]; _pb0 = n_exact_b[0]; _pb1 = n_exact_b[1]
+        _p0 = _pa0 * _pb0
+        _p1 = _pa0 * _pb1 + _pa1 * _pb0
+        over15_p01 = _p0 + _p1
+        over15_p2plus = 1.0 - over15_p01
+    if n1x2 is not None and len(n1x2) == 3:
+        _s = sorted(n1x2)
+        _fav = _s[0]; _second = _s[1]
+        _fav_odd = None
+        # Favourite odd = the raw 1X2 odd that normalised to the lowest share. Recover from facts odds.
+        try:
+            _raw1x2 = [float(x) for x in (facts.get("odds_1x2") or [])]
+            _fav_odd = min(_raw1x2) if _raw1x2 else None
+            _second_odd = sorted(_raw1x2)[1] if len(_raw1x2) >= 2 else None
+            _gap = (_second_odd - _fav_odd) if (_fav_odd is not None and _second_odd is not None) else None
+            over15_top_clear = bool(_fav_odd is not None and _gap is not None and _fav_odd <= 2.10 and _gap >= 1.00)
+            over15_top_reason = f"1X2 favourite {_fav_odd:.2f}, gap {_gap:.2f} to next" if _gap is not None else "1X2 missing"
+        except Exception:
+            over15_top_clear = None; over15_top_reason = "1X2 missing"
+    if over15_p01 is not None and over15_top_clear is not None:
+        if over15_p01 < 0.30 and over15_top_clear:
+            over15_pick = "Over 1.5"
+            over15_rule = f"Over 1.5 — P(total 0-1) {_pct(over15_p01)}% below 30% + clear favourite top ({over15_top_reason})"
+        elif over15_p01 >= 0.30:
+            over15_pick = "No bet"
+            over15_rule = f"Over 1.5 — No Bet — P(total 0-1) {_pct(over15_p01)}% at/above 30% ({over15_top_reason})"
+        else:
+            over15_pick = "No bet"
+            over15_rule = f"Over 1.5 — No Bet — P(total 0-1) {_pct(over15_p01)}% below 30% but top not clear ({over15_top_reason})"
+    elif over15_p01 is None:
+        over15_rule = "Over 1.5 — No Bet — Home/Away Team Goals missing, cannot work out P(total 0-1)"
+    else:
+        over15_rule = "Over 1.5 — No Bet — 1X2 missing, cannot check top"
     # ---- FAIL-CLOSED: any of the 4 numbers missing = No bet, not a guess ----
     if None in nums:
         missing = [n for n, v in [(f"{_hn} to score ({_hn} Over 0.5 / Home Team Goals 0)", a_over05), (f"{_an} to score ({_an} Over 0.5 / Away Team Goals 0)", b_over05), (f"{_hn} concedes (Home Team Clean Sheet Yes)", a_concedes), (f"{_an} concedes (Away Team Clean Sheet Yes)", b_concedes)] if v is None]
@@ -564,6 +609,7 @@ def compute_agreement(facts):
     picks = [f"THE PICK: {pick}"]
     picks.append(f"4 numbers: {nums_txt}")
     picks.append(f"{rule} — Shape: {shape} (range {_pct(lo)}% to {_pct(hi)}%, spread {_pct(spread)}%)")
+    picks.append(f"Over 1.5: {over15_pick} — {over15_rule}")
     if shape_label:
         picks.append(f"Label: {shape_label} — label only, not a pick, not a combination.")
     return {
@@ -583,13 +629,13 @@ def compute_agreement(facts):
         "margin_pred": "-", "has_winning_margin": bool(facts.get("odds_winning_margin")),
         "strongest": main_pct, "stronger_side": pick,
         "main_pick_label": picks[0] if picks else "", "main_pick_decision": verdict, "main_pick_pct": main_pct,
-        "main_pick_key": main_key, "match_winner": _match_winner(a_over05, b_over05, a_concedes, b_concedes), "match_winner_status": _match_winner(a_over05, b_over05, a_concedes, b_concedes)["status"], "match_winner_side": _match_winner(a_over05, b_over05, a_concedes, b_concedes)["side"],
+        "main_pick_key": main_key, "over15_pick": over15_pick, "over15_rule": over15_rule, "over15_p01": over15_p01, "over15_p2plus": over15_p2plus, "over15_top_clear": over15_top_clear, "over15_top_reason": over15_top_reason, "match_winner": _match_winner(a_over05, b_over05, a_concedes, b_concedes), "match_winner_status": _match_winner(a_over05, b_over05, a_concedes, b_concedes)["status"], "match_winner_side": _match_winner(a_over05, b_over05, a_concedes, b_concedes)["side"],
         "picks": picks, "decision_reason": f"{pick} — {rule}. {nums_txt}",
         "sections": {"a_state": shape, "b_state": shape, "joint_state": pick, "conn1": shape, "conn2": shape, "shape": shape, "shape_total": shape_total, "margin_pred": "-", "lie2": None, "lie2_floor": None,
           "a_to_score": a_to_score, "b_to_score": b_to_score, "a_exact": list(n_exact_a) if n_exact_a else None, "b_exact": list(n_exact_b) if n_exact_b else None, "a_2plus": a_2plus, "b_2plus": b_2plus, "both": both_tts,
           "a_over05": a_over05, "b_over05": b_over05, "a_concedes": a_concedes, "b_concedes": b_concedes,
           "a_3plus": a_3plus, "b_3plus": b_3plus, "added_3plus": added_3plus, "expected_over25": None, "added_flag": "not used — new logic uses 4 numbers only",
-          "both_agree": "not used — new logic uses 4 numbers only", "lie_note": "not used — new logic uses 4 numbers only", "clean_source": clean_source, "do_not": do_not, "label": shape_label, "rule": rule, "four_numbers": nums, "match_winner": _match_winner(a_over05, b_over05, a_concedes, b_concedes)},
+          "both_agree": "not used — new logic uses 4 numbers only", "lie_note": "not used — new logic uses 4 numbers only", "clean_source": clean_source, "do_not": do_not, "label": shape_label, "rule": rule, "four_numbers": nums, "over15_pick": over15_pick, "over15_rule": over15_rule, "over15_p01": over15_p01, "over15_p2plus": over15_p2plus, "over15_top_clear": over15_top_clear, "over15_top_reason": over15_top_reason, "match_winner": _match_winner(a_over05, b_over05, a_concedes, b_concedes)},
     }
 
 
