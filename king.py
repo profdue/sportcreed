@@ -758,23 +758,13 @@ def _delete_match(mid):
 # ---------------- Card (colour display restored) ----------------
 def _verdict_color(v):
     v = (v or "").upper()
-    if v in ("BEST", "PICK") or v.endswith(" WINS"): return "#0a7a3b", "#e6f7ec"
-    if v == "LEAN": return "#6b4a00", "#fff7d6"
-    return "#7a1f1f", "#fdecec"
+    if v in ("BEST", "PICK") or v.endswith(" WINS"): return "#000000", "#e6f7ec"
+    if v == "LEAN": return "#000000", "#fff7d6"
+    return "#000000", "#fdecec"
 
 def _state_color(s):
-    s = (s or "").upper()
-    if s == "STRONG": return "#0a7a3b"
-    if s == "WEAK": return "#b42318"
-    if s == "CAPPED": return "#7a2e00"
-    if "OPEN" in s: return "#0a7a3b"
-    if s == "CLOSED": return "#b42318"
-    if s == "MIXED": return "#7a2e00"
-    if "RED FLAG" in s: return "#b42318"
-    if "TIGHT" in s: return "#0a7a3b"
-    if "SPLIT" in s: return "#b42318"
-    return "#101828"
-
+    # White / light background -> black text. No faded colours.
+    return "#000000"
 
 def _side_data_line(side, filt, home=None, away=None):
     sec = filt.get("sections") or {}
@@ -820,7 +810,7 @@ def _card_html(m, filt, settled=False):
     shape = filt.get("predicted_shape") or "-"
     sec = filt.get("sections") or {}
     label = filt.get("label") or sec.get("label")
-    label_chip = f"""<span style="background:#fffaeb;color:#7a2e00;padding:5px 10px;border-radius:999px;font-weight:700;">Label: {label}</span>""" if label else ""
+    label_chip = f"""<span style="background:#fffaeb;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">Label: {label}</span>""" if label else ""
     a_c = _state_color(filt.get("a_state")); b_c = _state_color(filt.get("b_state")); j_c = _state_color(filt.get("joint_state"))
     # Picks: old format is dicts with many junk fields. Show ONLY relevant info:
     # label + pct + decision + confidence. Hide a_pct, b_pct, avg_pct, league_pct, is_main,
@@ -843,29 +833,29 @@ def _card_html(m, filt, settled=False):
         # Drop Branch 1's "THE PICK: No bet" line — complete logic has a pick, so NO BET must not show as THE PICK.
         _raw_picks = [pp for pp in _raw_picks if "THE PICK: No bet" not in str(_pick_line(pp))]
         _raw_picks = [f"THE PICK: {_team_for_side(_win0.get('side'), home, away)} wins (Match Winner)"] + _raw_picks
-    picks_html = "".join([f"<div style='background:#f2f4f7;border-left:4px solid #6941c6;padding:8px 10px;border-radius:8px;margin:6px 0;color:#101828;'>{_pick_line(p)}</div>" for p in _raw_picks])
+    picks_html = "".join([f"<div style='background:#f2f4f7;border-left:4px solid #6941c6;padding:8px 10px;border-radius:8px;margin:6px 0;color:#000000;'>{_pick_line(p)}</div>" for p in _raw_picks])
     # No leading newline / indent: Markdown reads an indented block as code and shows the tail as raw HTML.
     # No <br> between the A and B lines: two stacked divs instead. No &nbsp;.
     return f"""<div style="border:1px solid #d0d5dd;border-radius:16px;overflow:hidden;margin:14px 0;background:#fff;box-shadow:0 4px 16px rgba(16,24,40,0.08);">
 <div style="background:linear-gradient(90deg,#101828,#6941c6,#12b76a);padding:14px 18px;color:#fff;display:flex;justify-content:space-between;align-items:center;">
-<div style="font-size:20px;font-weight:800;">{home} <span style="opacity:.7;font-weight:400;">vs</span> {away}</div>
+<div style="font-size:20px;font-weight:800;">{home} <span style="opacity:1;font-weight:400;color:#fff;">vs</span> {away}</div>
 <div style="background:{vbg};color:{vc};padding:6px 12px;border-radius:999px;font-weight:800;font-size:13px;">{verdict}</div>
 </div>
 <div style="padding:16px 18px;">
 <div style="display:flex;gap:8px;flex-wrap:wrap;">
-<span style="background:#eef4ff;color:#1d1a8a;padding:5px 10px;border-radius:999px;font-weight:700;">{home}: <span style="color:{a_c};">{filt.get('a_state')}</span></span>
-<span style="background:#fef0c7;color:#7a2e00;padding:5px 10px;border-radius:999px;font-weight:700;">{away}: <span style="color:{b_c};">{filt.get('b_state')}</span></span>
-<span style="background:#d1fadf;color:#025a34;padding:5px 10px;border-radius:999px;font-weight:700;">Joint: <span style="color:{j_c};">{filt.get('joint_state')}</span></span>
-<span style="background:#f4ebff;color:#3d1f8a;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
+<span style="background:#eef4ff;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">{home}: <span style="color:{a_c};">{filt.get('a_state')}</span></span>
+<span style="background:#fef0c7;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">{away}: <span style="color:{b_c};">{filt.get('b_state')}</span></span>
+<span style="background:#d1fadf;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">Joint: <span style="color:{j_c};">{filt.get('joint_state')}</span></span>
+<span style="background:#f4ebff;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
 {label_chip}
 </div>
-<div style="margin-top:10px;color:#101828;font-size:14px;font-weight:600;">{_side_data_line("A", filt, home, away)}</div>
-<div style="color:#101828;font-size:14px;font-weight:600;">{_side_data_line("B", filt, home, away)}</div>
-<div style="margin-top:12px;color:#101828;">{home} Conn: <b style="color:{_state_color(sec.get('conn1'))};">{sec.get('conn1')}</b> | {away} Conn: <b style="color:{_state_color(sec.get('conn2'))};">{sec.get('conn2')}</b></div>
-<div style="margin-top:6px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#101828;">{_with_team_names(sec.get('shape_total',''), home, away)}</div>
-<div style="margin-top:6px;color:#101828;">Margin: {sec.get('margin_pred','')}</div>
+<div style="margin-top:10px;color:#000000;font-size:14px;font-weight:600;">{_side_data_line("A", filt, home, away)}</div>
+<div style="color:#000000;font-size:14px;font-weight:600;">{_side_data_line("B", filt, home, away)}</div>
+<div style="margin-top:12px;color:#000000;">{home} Conn: <b style="color:{_state_color(sec.get('conn1'))};">{sec.get('conn1')}</b> | {away} Conn: <b style="color:{_state_color(sec.get('conn2'))};">{sec.get('conn2')}</b></div>
+<div style="margin-top:6px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#000000;">{_with_team_names(sec.get('shape_total',''), home, away)}</div>
+<div style="margin-top:6px;color:#000000;">Margin: {sec.get('margin_pred','')}</div>
 <div style="margin-top:10px;">{picks_html}</div>
-<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>{_complete_logic(filt, home, away)}</b></div>
+<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#000000;"><b>{_complete_logic(filt, home, away)}</b></div>
 </div>
 </div>"""
 
@@ -937,26 +927,26 @@ def _perf_card_html(m, filt):
             _fav_conceded = None
             _note = "Clean Sheet No — favourite not stored (old row), cannot grade."
         if _fav_conceded is True:
-            grade, gbg, gfg = ("WIN", "#d1fadf", "#027a48")
+            grade, gbg, gfg = ("WIN", "#d1fadf", "#000000")
             grade_note = _note
         elif _fav_conceded is False:
-            grade, gbg, gfg = ("LOSS", "#fdecec", "#b42318")
+            grade, gbg, gfg = ("LOSS", "#fdecec", "#000000")
             grade_note = _note
         else:
-            grade, gbg, gfg = ("NO BET", "#f2f4f7", "#101828")
+            grade, gbg, gfg = ("NO BET", "#f2f4f7", "#000000")
             grade_note = _note
     elif pick == "BTTS":
-        grade, gbg, gfg = ("WIN", "#d1fadf", "#027a48") if btts_actual else ("LOSS", "#fdecec", "#b42318")
+        grade, gbg, gfg = ("WIN", "#d1fadf", "#000000") if btts_actual else ("LOSS", "#fdecec", "#000000")
         grade_note = "BTTS — both scored." if btts_actual else "BTTS — one side scored 0."
     elif pick == "Under 3.5":
-        grade, gbg, gfg = ("WIN", "#d1fadf", "#027a48") if under35_actual else ("LOSS", "#fdecec", "#b42318")
+        grade, gbg, gfg = ("WIN", "#d1fadf", "#000000") if under35_actual else ("LOSS", "#fdecec", "#000000")
         grade_note = f"Under 3.5 — total {total}." if under35_actual else f"Under 3.5 — total {total}, over."
     elif "RED FLAG" in (shape or "").upper() or "RED FLAG" in (rule or "").upper():
         if not under35_actual:
-            grade, gbg, gfg = "RED FLAG SAVED", "#d1fadf", "#027a48"
+            grade, gbg, gfg = "RED FLAG SAVED", "#d1fadf", "#000000"
             grade_note = f"Red Flag — No Bet saved an Under loss. Total {total}."
         else:
-            grade, gbg, gfg = "RED FLAG — NO BET", "#f2f4f7", "#101828"
+            grade, gbg, gfg = "RED FLAG — NO BET", "#f2f4f7", "#000000"
             grade_note = f"Red Flag — No Bet by the guard. Under would have won (total {total})."
     else:
         grade, gbg, gfg = "NO BET", "#f2f4f7", "#101828"
@@ -969,31 +959,31 @@ def _perf_card_html(m, filt):
         nums_line = _with_team_names(sec.get("shape_total") or "", home, away)
     return f"""<div style="border:1px solid #d0d5dd;border-radius:16px;overflow:hidden;margin:14px 0;background:#fff;box-shadow:0 4px 16px rgba(16,24,40,0.08);">
 <div style="background:linear-gradient(90deg,#101828,#6941c6,#12b76a);padding:14px 18px;color:#fff;display:flex;justify-content:space-between;align-items:center;">
-<div style="font-size:20px;font-weight:800;">{home} <span style="opacity:.7;font-weight:400;">vs</span> {away}</div>
+<div style="font-size:20px;font-weight:800;">{home} <span style="opacity:1;font-weight:400;color:#fff;">vs</span> {away}</div>
 <div style="display:flex;gap:8px;align-items:center;">
-<span style="background:#fff;color:#101828;padding:6px 12px;border-radius:999px;font-weight:800;font-size:15px;">Actual {ah_i} — {aa_i}</span>
+<span style="background:#fff;color:#000000;padding:6px 12px;border-radius:999px;font-weight:800;font-size:15px;">Actual {ah_i} — {aa_i}</span>
 <span style="background:{gbg};color:{gfg};padding:6px 12px;border-radius:999px;font-weight:800;font-size:13px;">{grade}</span>
 </div>
 </div>
 <div style="padding:16px 18px;">
 <div style="display:flex;gap:8px;flex-wrap:wrap;">
-<span style="background:#eef4ff;color:#1d1a8a;padding:5px 10px;border-radius:999px;font-weight:700;">Pick: {pick}</span>
-<span style="background:#f4ebff;color:#3d1f8a;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
-<span style="background:#fffaeb;color:#7a2e00;padding:5px 10px;border-radius:999px;font-weight:700;">Rule: {rule}</span>
+<span style="background:#eef4ff;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">Pick: {pick}</span>
+<span style="background:#f4ebff;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
+<span style="background:#fffaeb;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">Rule: {rule}</span>
 </div>
-<div style="margin-top:10px;color:#101828;font-size:14px;font-weight:600;">{_side_data_line("A", filt, home, away)}</div>
-<div style="color:#101828;font-size:14px;font-weight:600;">{_side_data_line("B", filt, home, away)}</div>
-<div style="margin-top:10px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#101828;">{nums_line}</div>
-<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Match Winner — Branch 2 of the complete logic:</b> {_winner_line_team(_winner_from_sections(sec), home, away)}{_perf_winner_note(_winner_from_sections(sec), ah_i, aa_i, home, away)}</div>
-<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Post-analysis (actual is log only):</b> Total {total} | BTTS {'Yes' if btts_actual else 'No'} | Under 3.5 {'Yes' if under35_actual else 'No'}</div>
-<div style="background:#f2f4f7;border-radius:10px;padding:0 12px 10px 12px;color:#101828;">{grade_note}</div>
+<div style="margin-top:10px;color:#000000;font-size:14px;font-weight:600;">{_side_data_line("A", filt, home, away)}</div>
+<div style="color:#000000;font-size:14px;font-weight:600;">{_side_data_line("B", filt, home, away)}</div>
+<div style="margin-top:10px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#000000;">{nums_line}</div>
+<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#000000;"><b>Match Winner — Branch 2 of the complete logic:</b> {_winner_line_team(_winner_from_sections(sec), home, away)}{_perf_winner_note(_winner_from_sections(sec), ah_i, aa_i, home, away)}</div>
+<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#000000;"><b>Post-analysis (actual is log only):</b> Total {total} | BTTS {'Yes' if btts_actual else 'No'} | Under 3.5 {'Yes' if under35_actual else 'No'}</div>
+<div style="background:#f2f4f7;border-radius:10px;padding:0 12px 10px 12px;color:#000000;">{grade_note}</div>
 </div>
 </div>"""
 
 
 # ---------------- UI (same tabs / layout as before) ----------------
 st.set_page_config(page_title="KING", layout="wide")
-st.markdown("<style>.stApp{background:linear-gradient(180deg,#f9fafb 0%,#eef4ff 100%);} h1{color:#101828;} .stTabs [data-baseweb=\"tab\"]{font-weight:700;} div[data-testid=\"stButton\"] button{background:#6941c6;color:#fff;border:none;} div[data-testid=\"stButton\"] button:hover{background:#53389e;color:#fff;}</style>", unsafe_allow_html=True)
+st.markdown("<style>.stApp{background:linear-gradient(180deg,#f9fafb 0%,#eef4ff 100%);} h1{color:#000000;} .stTabs [data-baseweb=\"tab\"]{font-weight:700;} div[data-testid=\"stButton\"] button{background:#6941c6;color:#fff;border:none;} div[data-testid=\"stButton\"] button:hover{background:#53389e;color:#fff;}</style>", unsafe_allow_html=True)
 st.title("KING")
 st.caption("SOCCERSTATKING LOGIC — Tight 70s = BTTS. 50s number = Under 3.5. Neither = No Bet. Prematch only.")
 tab_new, tab_pending, tab_perf, tab_lab, tab_supabase = st.tabs(["New", "Pending", "Performance", "Lab", "Supabase"])
