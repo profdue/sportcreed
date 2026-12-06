@@ -759,21 +759,21 @@ def _delete_match(mid):
 def _verdict_color(v):
     v = (v or "").upper()
     if v in ("BEST", "PICK") or v.endswith(" WINS"): return "#0a7a3b", "#e6f7ec"
-    if v == "LEAN": return "#9a6a00", "#fff7d6"
+    if v == "LEAN": return "#6b4a00", "#fff7d6"
     return "#7a1f1f", "#fdecec"
 
 def _state_color(s):
     s = (s or "").upper()
     if s == "STRONG": return "#0a7a3b"
     if s == "WEAK": return "#b42318"
-    if s == "CAPPED": return "#b54708"
+    if s == "CAPPED": return "#7a2e00"
     if "OPEN" in s: return "#0a7a3b"
     if s == "CLOSED": return "#b42318"
-    if s == "MIXED": return "#b54708"
+    if s == "MIXED": return "#7a2e00"
     if "RED FLAG" in s: return "#b42318"
     if "TIGHT" in s: return "#0a7a3b"
     if "SPLIT" in s: return "#b42318"
-    return "#475467"
+    return "#101828"
 
 
 def _side_data_line(side, filt, home=None, away=None):
@@ -820,7 +820,7 @@ def _card_html(m, filt, settled=False):
     shape = filt.get("predicted_shape") or "-"
     sec = filt.get("sections") or {}
     label = filt.get("label") or sec.get("label")
-    label_chip = f"""<span style="background:#fffaeb;color:#b54708;padding:5px 10px;border-radius:999px;font-weight:700;">Label: {label}</span>""" if label else ""
+    label_chip = f"""<span style="background:#fffaeb;color:#7a2e00;padding:5px 10px;border-radius:999px;font-weight:700;">Label: {label}</span>""" if label else ""
     a_c = _state_color(filt.get("a_state")); b_c = _state_color(filt.get("b_state")); j_c = _state_color(filt.get("joint_state"))
     # Picks: old format is dicts with many junk fields. Show ONLY relevant info:
     # label + pct + decision + confidence. Hide a_pct, b_pct, avg_pct, league_pct, is_main,
@@ -853,17 +853,17 @@ def _card_html(m, filt, settled=False):
 </div>
 <div style="padding:16px 18px;">
 <div style="display:flex;gap:8px;flex-wrap:wrap;">
-<span style="background:#eef4ff;color:#3538cd;padding:5px 10px;border-radius:999px;font-weight:700;">{home}: <span style="color:{a_c};">{filt.get('a_state')}</span></span>
-<span style="background:#fef0c7;color:#b54708;padding:5px 10px;border-radius:999px;font-weight:700;">{away}: <span style="color:{b_c};">{filt.get('b_state')}</span></span>
-<span style="background:#d1fadf;color:#027a48;padding:5px 10px;border-radius:999px;font-weight:700;">Joint: <span style="color:{j_c};">{filt.get('joint_state')}</span></span>
-<span style="background:#f4ebff;color:#6941c6;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
+<span style="background:#eef4ff;color:#1d1a8a;padding:5px 10px;border-radius:999px;font-weight:700;">{home}: <span style="color:{a_c};">{filt.get('a_state')}</span></span>
+<span style="background:#fef0c7;color:#7a2e00;padding:5px 10px;border-radius:999px;font-weight:700;">{away}: <span style="color:{b_c};">{filt.get('b_state')}</span></span>
+<span style="background:#d1fadf;color:#025a34;padding:5px 10px;border-radius:999px;font-weight:700;">Joint: <span style="color:{j_c};">{filt.get('joint_state')}</span></span>
+<span style="background:#f4ebff;color:#3d1f8a;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
 {label_chip}
 </div>
-<div style="margin-top:10px;color:#344054;font-size:14px;">{_side_data_line("A", filt, home, away)}</div>
-<div style="color:#344054;font-size:14px;">{_side_data_line("B", filt, home, away)}</div>
-<div style="margin-top:12px;color:#475467;">{home} Conn: <b style="color:{_state_color(sec.get('conn1'))};">{sec.get('conn1')}</b> | {away} Conn: <b style="color:{_state_color(sec.get('conn2'))};">{sec.get('conn2')}</b></div>
-<div style="margin-top:6px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{_with_team_names(sec.get('shape_total',''), home, away)}</div>
-<div style="margin-top:6px;color:#475467;">Margin: {sec.get('margin_pred','')}</div>
+<div style="margin-top:10px;color:#101828;font-size:14px;font-weight:600;">{_side_data_line("A", filt, home, away)}</div>
+<div style="color:#101828;font-size:14px;font-weight:600;">{_side_data_line("B", filt, home, away)}</div>
+<div style="margin-top:12px;color:#101828;">{home} Conn: <b style="color:{_state_color(sec.get('conn1'))};">{sec.get('conn1')}</b> | {away} Conn: <b style="color:{_state_color(sec.get('conn2'))};">{sec.get('conn2')}</b></div>
+<div style="margin-top:6px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#101828;">{_with_team_names(sec.get('shape_total',''), home, away)}</div>
+<div style="margin-top:6px;color:#101828;">Margin: {sec.get('margin_pred','')}</div>
 <div style="margin-top:10px;">{picks_html}</div>
 <div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>{_complete_logic(filt, home, away)}</b></div>
 </div>
@@ -886,6 +886,25 @@ def _perf_winner_note(win, ah_i, aa_i, home=None, away=None):
     if actual == side:
         return f" Result: WIN — {team} won."
     return f" Result: LOSS — {_team_for_side(actual, home, away)} won, not {team}."
+
+def _grade_fav_concedes_row(m, filt):
+    """Grade one stored row for Favourite Concedes. Returns 'WIN' / 'LOSS' / None (No Bet / ungradable). Actual is log only."""
+    sec = (filt or {}).get("sections") or {}
+    pick = (filt or {}).get("joint_state") or (m or {}).get("branch") or ""
+    if "Clean Sheet No" not in str(pick):
+        return None
+    mode = sec.get("fav_mode") or sec.get("fav_side")
+    try:
+        ah_i = int(m.get("actual_home_goals")); aa_i = int(m.get("actual_away_goals"))
+    except Exception:
+        return None
+    if mode == "NO_FAVOURITE":
+        return "WIN" if (aa_i > 0 and ah_i > 0) else "LOSS"
+    if mode == "Home":
+        return "WIN" if aa_i > 0 else "LOSS"
+    if mode == "Away":
+        return "WIN" if ah_i > 0 else "LOSS"
+    return None
 
 def _perf_card_html(m, filt):
     home = m.get("home_team") or "?"; away = m.get("away_team") or "?"
@@ -924,7 +943,7 @@ def _perf_card_html(m, filt):
             grade, gbg, gfg = ("LOSS", "#fdecec", "#b42318")
             grade_note = _note
         else:
-            grade, gbg, gfg = ("NO BET", "#f2f4f7", "#344054")
+            grade, gbg, gfg = ("NO BET", "#f2f4f7", "#101828")
             grade_note = _note
     elif pick == "BTTS":
         grade, gbg, gfg = ("WIN", "#d1fadf", "#027a48") if btts_actual else ("LOSS", "#fdecec", "#b42318")
@@ -937,10 +956,10 @@ def _perf_card_html(m, filt):
             grade, gbg, gfg = "RED FLAG SAVED", "#d1fadf", "#027a48"
             grade_note = f"Red Flag — No Bet saved an Under loss. Total {total}."
         else:
-            grade, gbg, gfg = "RED FLAG — NO BET", "#f2f4f7", "#344054"
+            grade, gbg, gfg = "RED FLAG — NO BET", "#f2f4f7", "#101828"
             grade_note = f"Red Flag — No Bet by the guard. Under would have won (total {total})."
     else:
-        grade, gbg, gfg = "NO BET", "#f2f4f7", "#344054"
+        grade, gbg, gfg = "NO BET", "#f2f4f7", "#101828"
         grade_note = "No pick to grade — log only."
     # 4 numbers from stored sections (old rows may not have them).
     _checks = sec.get("fav_checks") or []
@@ -958,13 +977,13 @@ def _perf_card_html(m, filt):
 </div>
 <div style="padding:16px 18px;">
 <div style="display:flex;gap:8px;flex-wrap:wrap;">
-<span style="background:#eef4ff;color:#3538cd;padding:5px 10px;border-radius:999px;font-weight:700;">Pick: {pick}</span>
-<span style="background:#f4ebff;color:#6941c6;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
-<span style="background:#fffaeb;color:#b54708;padding:5px 10px;border-radius:999px;font-weight:700;">Rule: {rule}</span>
+<span style="background:#eef4ff;color:#1d1a8a;padding:5px 10px;border-radius:999px;font-weight:700;">Pick: {pick}</span>
+<span style="background:#f4ebff;color:#3d1f8a;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
+<span style="background:#fffaeb;color:#7a2e00;padding:5px 10px;border-radius:999px;font-weight:700;">Rule: {rule}</span>
 </div>
-<div style="margin-top:10px;color:#344054;font-size:14px;">{_side_data_line("A", filt, home, away)}</div>
-<div style="color:#344054;font-size:14px;">{_side_data_line("B", filt, home, away)}</div>
-<div style="margin-top:10px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#344054;">{nums_line}</div>
+<div style="margin-top:10px;color:#101828;font-size:14px;font-weight:600;">{_side_data_line("A", filt, home, away)}</div>
+<div style="color:#101828;font-size:14px;font-weight:600;">{_side_data_line("B", filt, home, away)}</div>
+<div style="margin-top:10px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#101828;">{nums_line}</div>
 <div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Match Winner — Branch 2 of the complete logic:</b> {_winner_line_team(_winner_from_sections(sec), home, away)}{_perf_winner_note(_winner_from_sections(sec), ah_i, aa_i, home, away)}</div>
 <div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#101828;"><b>Post-analysis (actual is log only):</b> Total {total} | BTTS {'Yes' if btts_actual else 'No'} | Under 3.5 {'Yes' if under35_actual else 'No'}</div>
 <div style="background:#f2f4f7;border-radius:10px;padding:0 12px 10px 12px;color:#101828;">{grade_note}</div>
@@ -1089,6 +1108,24 @@ with tab_perf:
             st.write("A: " + ", ".join([f"{k} {v}" for k,v in _a.most_common()]))
             st.write("B: " + ", ".join([f"{k} {v}" for k,v in _b.most_common()]))
             st.write("Joint: " + ", ".join([f"{k} {v}" for k,v in _j.most_common()]))
+        # Win rate — Favourite Clean Sheet No bets only. No Bet rows are not counted as wins or losses.
+        _wins = _losses = _no_bets = 0
+        for _m in _all:
+            _f = _filt_from_db_row(_m)
+            _g = _grade_fav_concedes_row(_m, _f)
+            if _g == "WIN":
+                _wins += 1
+            elif _g == "LOSS":
+                _losses += 1
+            else:
+                _no_bets += 1
+        _decided = _wins + _losses
+        _wr = (100.0 * _wins / _decided) if _decided else None
+        st.markdown("**Win Rate — Favourite Clean Sheet No**")
+        if _wr is not None:
+            st.write(f"WIN {_wins} — LOSS {_losses} — {_decided} bets decided — Win rate {_wr:.1f}%  ·  No Bet / ungraded: {_no_bets}")
+        else:
+            st.write(f"No decided Favourite Clean Sheet No bets yet — WIN 0 — LOSS 0 — No Bet / ungraded: {_no_bets}")
         _logged = [m for m in _all if m.get("actual_home_goals") is not None and m.get("actual_away_goals") is not None]
         # Completed matches as display cards: prematch snippet + input (actual) score + post-analysis.
         # Actual is log only — never feeds the logic.
