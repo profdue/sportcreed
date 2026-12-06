@@ -758,13 +758,13 @@ def _delete_match(mid):
 # ---------------- Card (colour display restored) ----------------
 def _verdict_color(v):
     v = (v or "").upper()
-    if v in ("BEST", "PICK") or v.endswith(" WINS"): return "#000000", "#e6f7ec"
-    if v == "LEAN": return "#000000", "#fff7d6"
-    return "#000000", "#fdecec"
+    if v in ("BEST", "PICK") or v.endswith(" WINS"): return "#ffffff", "#12281a"
+    if v == "LEAN": return "#ffffff", "#2a2110"
+    return "#ffffff", "#2a1212"
 
 def _state_color(s):
     # White / light background -> black text. No faded colours.
-    return "#000000"
+    return "#ffffff"
 
 def _side_data_line(side, filt, home=None, away=None):
     sec = filt.get("sections") or {}
@@ -810,7 +810,7 @@ def _card_html(m, filt, settled=False):
     shape = filt.get("predicted_shape") or "-"
     sec = filt.get("sections") or {}
     label = filt.get("label") or sec.get("label")
-    label_chip = f"""<span style="background:#fffaeb;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">Label: {label}</span>""" if label else ""
+    label_chip = f"""<span style="background:#2a2110;color:#ffffff;padding:5px 10px;border-radius:999px;font-weight:700;">Label: {label}</span>""" if label else ""
     a_c = _state_color(filt.get("a_state")); b_c = _state_color(filt.get("b_state")); j_c = _state_color(filt.get("joint_state"))
     # Picks: old format is dicts with many junk fields. Show ONLY relevant info:
     # label + pct + decision + confidence. Hide a_pct, b_pct, avg_pct, league_pct, is_main,
@@ -833,29 +833,29 @@ def _card_html(m, filt, settled=False):
         # Drop Branch 1's "THE PICK: No bet" line — complete logic has a pick, so NO BET must not show as THE PICK.
         _raw_picks = [pp for pp in _raw_picks if "THE PICK: No bet" not in str(_pick_line(pp))]
         _raw_picks = [f"THE PICK: {_team_for_side(_win0.get('side'), home, away)} wins (Match Winner)"] + _raw_picks
-    picks_html = "".join([f"<div style='background:#f2f4f7;border-left:4px solid #6941c6;padding:8px 10px;border-radius:8px;margin:6px 0;color:#000000;'>{_pick_line(p)}</div>" for p in _raw_picks])
+    picks_html = "".join([f"<div style='background:#1a1a1a;border-left:4px solid #6941c6;padding:8px 10px;border-radius:8px;margin:6px 0;color:#ffffff;'>{_pick_line(p)}</div>" for p in _raw_picks])
     # No leading newline / indent: Markdown reads an indented block as code and shows the tail as raw HTML.
     # No <br> between the A and B lines: two stacked divs instead. No &nbsp;.
-    return f"""<div style="border:1px solid #d0d5dd;border-radius:16px;overflow:hidden;margin:14px 0;background:#fff;box-shadow:0 4px 16px rgba(16,24,40,0.08);">
+    return f"""<div style="border:1px solid #333333;border-radius:16px;overflow:hidden;margin:14px 0;background:#000000;box-shadow:0 4px 16px rgba(16,24,40,0.08);">
 <div style="background:linear-gradient(90deg,#101828,#6941c6,#12b76a);padding:14px 18px;color:#fff;display:flex;justify-content:space-between;align-items:center;">
 <div style="font-size:20px;font-weight:800;">{home} <span style="opacity:1;font-weight:400;color:#fff;">vs</span> {away}</div>
 <div style="background:{vbg};color:{vc};padding:6px 12px;border-radius:999px;font-weight:800;font-size:13px;">{verdict}</div>
 </div>
 <div style="padding:16px 18px;">
 <div style="display:flex;gap:8px;flex-wrap:wrap;">
-<span style="background:#eef4ff;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">{home}: <span style="color:{a_c};">{filt.get('a_state')}</span></span>
-<span style="background:#fef0c7;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">{away}: <span style="color:{b_c};">{filt.get('b_state')}</span></span>
-<span style="background:#d1fadf;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">Joint: <span style="color:{j_c};">{filt.get('joint_state')}</span></span>
-<span style="background:#f4ebff;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
+<span style="background:#1a1a2e;color:#ffffff;padding:5px 10px;border-radius:999px;font-weight:700;">{home}: <span style="color:{a_c};">{filt.get('a_state')}</span></span>
+<span style="background:#2a2110;color:#ffffff;padding:5px 10px;border-radius:999px;font-weight:700;">{away}: <span style="color:{b_c};">{filt.get('b_state')}</span></span>
+<span style="background:#12281a;color:#ffffff;padding:5px 10px;border-radius:999px;font-weight:700;">Joint: <span style="color:{j_c};">{filt.get('joint_state')}</span></span>
+<span style="background:#241a33;color:#ffffff;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
 {label_chip}
 </div>
-<div style="margin-top:10px;color:#000000;font-size:14px;font-weight:600;">{_side_data_line("A", filt, home, away)}</div>
-<div style="color:#000000;font-size:14px;font-weight:600;">{_side_data_line("B", filt, home, away)}</div>
-<div style="margin-top:12px;color:#000000;">{home} Conn: <b style="color:{_state_color(sec.get('conn1'))};">{sec.get('conn1')}</b> | {away} Conn: <b style="color:{_state_color(sec.get('conn2'))};">{sec.get('conn2')}</b></div>
-<div style="margin-top:6px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#000000;">{_with_team_names(sec.get('shape_total',''), home, away)}</div>
-<div style="margin-top:6px;color:#000000;">Margin: {sec.get('margin_pred','')}</div>
+<div style="margin-top:10px;color:#ffffff;font-size:14px;font-weight:600;">{_side_data_line("A", filt, home, away)}</div>
+<div style="color:#ffffff;font-size:14px;font-weight:600;">{_side_data_line("B", filt, home, away)}</div>
+<div style="margin-top:12px;color:#ffffff;">{home} Conn: <b style="color:{_state_color(sec.get('conn1'))};">{sec.get('conn1')}</b> | {away} Conn: <b style="color:{_state_color(sec.get('conn2'))};">{sec.get('conn2')}</b></div>
+<div style="margin-top:6px;background:#1a1a1a;border-radius:10px;padding:10px 12px;color:#ffffff;">{_with_team_names(sec.get('shape_total',''), home, away)}</div>
+<div style="margin-top:6px;color:#ffffff;">Margin: {sec.get('margin_pred','')}</div>
 <div style="margin-top:10px;">{picks_html}</div>
-<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#000000;"><b>{_complete_logic(filt, home, away)}</b></div>
+<div style="margin-top:10px;background:#1a1a1a;border-radius:10px;padding:10px 12px;color:#ffffff;"><b>{_complete_logic(filt, home, away)}</b></div>
 </div>
 </div>"""
 
@@ -927,29 +927,29 @@ def _perf_card_html(m, filt):
             _fav_conceded = None
             _note = "Clean Sheet No — favourite not stored (old row), cannot grade."
         if _fav_conceded is True:
-            grade, gbg, gfg = ("WIN", "#d1fadf", "#000000")
+            grade, gbg, gfg = ("WIN", "#12281a", "#000000")
             grade_note = _note
         elif _fav_conceded is False:
-            grade, gbg, gfg = ("LOSS", "#fdecec", "#000000")
+            grade, gbg, gfg = ("LOSS", "#2a1212", "#000000")
             grade_note = _note
         else:
-            grade, gbg, gfg = ("NO BET", "#f2f4f7", "#000000")
+            grade, gbg, gfg = ("NO BET", "#1a1a1a", "#000000")
             grade_note = _note
     elif pick == "BTTS":
-        grade, gbg, gfg = ("WIN", "#d1fadf", "#000000") if btts_actual else ("LOSS", "#fdecec", "#000000")
+        grade, gbg, gfg = ("WIN", "#12281a", "#000000") if btts_actual else ("LOSS", "#2a1212", "#000000")
         grade_note = "BTTS — both scored." if btts_actual else "BTTS — one side scored 0."
     elif pick == "Under 3.5":
-        grade, gbg, gfg = ("WIN", "#d1fadf", "#000000") if under35_actual else ("LOSS", "#fdecec", "#000000")
+        grade, gbg, gfg = ("WIN", "#12281a", "#000000") if under35_actual else ("LOSS", "#2a1212", "#000000")
         grade_note = f"Under 3.5 — total {total}." if under35_actual else f"Under 3.5 — total {total}, over."
     elif "RED FLAG" in (shape or "").upper() or "RED FLAG" in (rule or "").upper():
         if not under35_actual:
-            grade, gbg, gfg = "RED FLAG SAVED", "#d1fadf", "#000000"
+            grade, gbg, gfg = "RED FLAG SAVED", "#12281a", "#000000"
             grade_note = f"Red Flag — No Bet saved an Under loss. Total {total}."
         else:
-            grade, gbg, gfg = "RED FLAG — NO BET", "#f2f4f7", "#000000"
+            grade, gbg, gfg = "RED FLAG — NO BET", "#1a1a1a", "#000000"
             grade_note = f"Red Flag — No Bet by the guard. Under would have won (total {total})."
     else:
-        grade, gbg, gfg = "NO BET", "#f2f4f7", "#101828"
+        grade, gbg, gfg = "NO BET", "#1a1a1a", "#101828"
         grade_note = "No pick to grade — log only."
     # 4 numbers from stored sections (old rows may not have them).
     _checks = sec.get("fav_checks") or []
@@ -957,26 +957,26 @@ def _perf_card_html(m, filt):
         nums_line = " ; ".join([f"{c['team']}: Win to Nil No {c['win_nil_no']:.2f} | None {c['none']:.2f} | Both {c['both']:.2f} | Over 1.5 {c['over15']:.2f}" for c in _checks])
     else:
         nums_line = _with_team_names(sec.get("shape_total") or "", home, away)
-    return f"""<div style="border:1px solid #d0d5dd;border-radius:16px;overflow:hidden;margin:14px 0;background:#fff;box-shadow:0 4px 16px rgba(16,24,40,0.08);">
+    return f"""<div style="border:1px solid #333333;border-radius:16px;overflow:hidden;margin:14px 0;background:#000000;box-shadow:0 4px 16px rgba(16,24,40,0.08);">
 <div style="background:linear-gradient(90deg,#101828,#6941c6,#12b76a);padding:14px 18px;color:#fff;display:flex;justify-content:space-between;align-items:center;">
 <div style="font-size:20px;font-weight:800;">{home} <span style="opacity:1;font-weight:400;color:#fff;">vs</span> {away}</div>
 <div style="display:flex;gap:8px;align-items:center;">
-<span style="background:#fff;color:#000000;padding:6px 12px;border-radius:999px;font-weight:800;font-size:15px;">Actual {ah_i} — {aa_i}</span>
+<span style="background:#1a1a1a;color:#ffffff;padding:6px 12px;border-radius:999px;font-weight:800;font-size:15px;">Actual {ah_i} — {aa_i}</span>
 <span style="background:{gbg};color:{gfg};padding:6px 12px;border-radius:999px;font-weight:800;font-size:13px;">{grade}</span>
 </div>
 </div>
 <div style="padding:16px 18px;">
 <div style="display:flex;gap:8px;flex-wrap:wrap;">
-<span style="background:#eef4ff;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">Pick: {pick}</span>
-<span style="background:#f4ebff;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
-<span style="background:#fffaeb;color:#000000;padding:5px 10px;border-radius:999px;font-weight:700;">Rule: {rule}</span>
+<span style="background:#1a1a2e;color:#ffffff;padding:5px 10px;border-radius:999px;font-weight:700;">Pick: {pick}</span>
+<span style="background:#241a33;color:#ffffff;padding:5px 10px;border-radius:999px;font-weight:700;">Shape: {shape}</span>
+<span style="background:#2a2110;color:#ffffff;padding:5px 10px;border-radius:999px;font-weight:700;">Rule: {rule}</span>
 </div>
-<div style="margin-top:10px;color:#000000;font-size:14px;font-weight:600;">{_side_data_line("A", filt, home, away)}</div>
-<div style="color:#000000;font-size:14px;font-weight:600;">{_side_data_line("B", filt, home, away)}</div>
-<div style="margin-top:10px;background:#f9fafb;border-radius:10px;padding:10px 12px;color:#000000;">{nums_line}</div>
-<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#000000;"><b>Match Winner — Branch 2 of the complete logic:</b> {_winner_line_team(_winner_from_sections(sec), home, away)}{_perf_winner_note(_winner_from_sections(sec), ah_i, aa_i, home, away)}</div>
-<div style="margin-top:10px;background:#f2f4f7;border-radius:10px;padding:10px 12px;color:#000000;"><b>Post-analysis (actual is log only):</b> Total {total} | BTTS {'Yes' if btts_actual else 'No'} | Under 3.5 {'Yes' if under35_actual else 'No'}</div>
-<div style="background:#f2f4f7;border-radius:10px;padding:0 12px 10px 12px;color:#000000;">{grade_note}</div>
+<div style="margin-top:10px;color:#ffffff;font-size:14px;font-weight:600;">{_side_data_line("A", filt, home, away)}</div>
+<div style="color:#ffffff;font-size:14px;font-weight:600;">{_side_data_line("B", filt, home, away)}</div>
+<div style="margin-top:10px;background:#1a1a1a;border-radius:10px;padding:10px 12px;color:#ffffff;">{nums_line}</div>
+<div style="margin-top:10px;background:#1a1a1a;border-radius:10px;padding:10px 12px;color:#ffffff;"><b>Match Winner — Branch 2 of the complete logic:</b> {_winner_line_team(_winner_from_sections(sec), home, away)}{_perf_winner_note(_winner_from_sections(sec), ah_i, aa_i, home, away)}</div>
+<div style="margin-top:10px;background:#1a1a1a;border-radius:10px;padding:10px 12px;color:#ffffff;"><b>Post-analysis (actual is log only):</b> Total {total} | BTTS {'Yes' if btts_actual else 'No'} | Under 3.5 {'Yes' if under35_actual else 'No'}</div>
+<div style="background:#1a1a1a;border-radius:10px;padding:0 12px 10px 12px;color:#ffffff;">{grade_note}</div>
 </div>
 </div>"""
 
@@ -984,41 +984,37 @@ def _perf_card_html(m, filt):
 # ---------------- UI (same tabs / layout as before) ----------------
 st.set_page_config(page_title="KING", layout="wide")
 st.markdown("""<style>
-/* ROOT CAUSE FIX: the old CSS forced a LIGHT page background while Streamlit on
-   mobile rendered its native text in LIGHT colours (dark-mode theme) -> light text
-   on a light background looked faded / invisible. Force a full LIGHT theme instead:
-   white page, black text everywhere, except buttons which stay white-on-purple. */
+/* Black app background, white text. */
 .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stToolbar"] {
-    background-color: #ffffff !important;
+    background-color: #000000 !important;
     background-image: none !important;
-    color: #000000 !important;
+    color: #ffffff !important;
 }
 h1, h2, h3, h4, h5, h6, p, span, div, label, li, td, th,
 [data-testid="stMarkdown"], [data-testid="stCaption"],
 [data-testid="stWidgetLabel"], [data-testid="stText"],
 .stTabs [data-baseweb="tab"], [data-testid="stTab"] {
-    color: #000000 !important;
+    color: #ffffff !important;
     opacity: 1 !important;
 }
-h1 { color: #000000 !important; font-weight: 800 !important; }
-/* Tabs: inactive tabs were near-invisible. Black for all, bold for active. */
-.stTabs [data-baseweb="tab"] { color: #000000 !important; font-weight: 700 !important; }
-.stTabs [data-baseweb="tab"][aria-selected="true"] { color: #000000 !important; }
-/* Inputs / uploader / text area were rendering dark boxes with faint text. White box, black text. */
+h1 { color: #ffffff !important; font-weight: 800 !important; }
+.stTabs [data-baseweb="tab"] { color: #ffffff !important; font-weight: 700 !important; }
+.stTabs [data-baseweb="tab"][aria-selected="true"] { color: #ffffff !important; }
+/* Inputs / uploader / text area: black box, white text. */
 input, textarea, [data-testid="stTextArea"] textarea, [data-testid="stTextInput"] input,
 [data-testid="stFileUploader"], [data-testid="stFileUploader"] div, [data-testid="stNumberInput"] input {
-    background-color: #ffffff !important;
-    color: #000000 !important;
+    background-color: #000000 !important;
+    color: #ffffff !important;
     opacity: 1 !important;
 }
-[data-testid="stFileUploader"] * { color: #000000 !important; }
-/* Info / success / warning boxes: light background, black text (were dark boxes). */
+[data-testid="stFileUploader"] * { color: #ffffff !important; }
+/* Info / success / warning boxes: dark background, white text. */
 [data-testid="stAlert"], [data-testid="stNotification"] {
-    background-color: #f2f4f7 !important;
-    color: #000000 !important;
+    background-color: #1a1a1a !important;
+    color: #ffffff !important;
 }
-[data-testid="stAlert"] *, [data-testid="stNotification"] * { color: #000000 !important; }
-/* Buttons stay white text on purple — that is a DARK background, so white is correct there. */
+[data-testid="stAlert"] *, [data-testid="stNotification"] * { color: #ffffff !important; }
+/* Buttons stay white text on purple. */
 div[data-testid="stButton"] button { background:#6941c6 !important; color:#ffffff !important; border:none !important; opacity:1 !important; }
 div[data-testid="stButton"] button:hover { background:#53389e !important; color:#ffffff !important; }
 div[data-testid="stButton"] button * { color:#ffffff !important; }
