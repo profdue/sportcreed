@@ -983,7 +983,46 @@ def _perf_card_html(m, filt):
 
 # ---------------- UI (same tabs / layout as before) ----------------
 st.set_page_config(page_title="KING", layout="wide")
-st.markdown("<style>.stApp{background:linear-gradient(180deg,#f9fafb 0%,#eef4ff 100%);} h1{color:#000000;} .stTabs [data-baseweb=\"tab\"]{font-weight:700;} div[data-testid=\"stButton\"] button{background:#6941c6;color:#fff;border:none;} div[data-testid=\"stButton\"] button:hover{background:#53389e;color:#fff;}</style>", unsafe_allow_html=True)
+st.markdown("""<style>
+/* ROOT CAUSE FIX: the old CSS forced a LIGHT page background while Streamlit on
+   mobile rendered its native text in LIGHT colours (dark-mode theme) -> light text
+   on a light background looked faded / invisible. Force a full LIGHT theme instead:
+   white page, black text everywhere, except buttons which stay white-on-purple. */
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stToolbar"] {
+    background-color: #ffffff !important;
+    background-image: none !important;
+    color: #000000 !important;
+}
+h1, h2, h3, h4, h5, h6, p, span, div, label, li, td, th,
+[data-testid="stMarkdown"], [data-testid="stCaption"],
+[data-testid="stWidgetLabel"], [data-testid="stText"],
+.stTabs [data-baseweb="tab"], [data-testid="stTab"] {
+    color: #000000 !important;
+    opacity: 1 !important;
+}
+h1 { color: #000000 !important; font-weight: 800 !important; }
+/* Tabs: inactive tabs were near-invisible. Black for all, bold for active. */
+.stTabs [data-baseweb="tab"] { color: #000000 !important; font-weight: 700 !important; }
+.stTabs [data-baseweb="tab"][aria-selected="true"] { color: #000000 !important; }
+/* Inputs / uploader / text area were rendering dark boxes with faint text. White box, black text. */
+input, textarea, [data-testid="stTextArea"] textarea, [data-testid="stTextInput"] input,
+[data-testid="stFileUploader"], [data-testid="stFileUploader"] div, [data-testid="stNumberInput"] input {
+    background-color: #ffffff !important;
+    color: #000000 !important;
+    opacity: 1 !important;
+}
+[data-testid="stFileUploader"] * { color: #000000 !important; }
+/* Info / success / warning boxes: light background, black text (were dark boxes). */
+[data-testid="stAlert"], [data-testid="stNotification"] {
+    background-color: #f2f4f7 !important;
+    color: #000000 !important;
+}
+[data-testid="stAlert"] *, [data-testid="stNotification"] * { color: #000000 !important; }
+/* Buttons stay white text on purple — that is a DARK background, so white is correct there. */
+div[data-testid="stButton"] button { background:#6941c6 !important; color:#ffffff !important; border:none !important; opacity:1 !important; }
+div[data-testid="stButton"] button:hover { background:#53389e !important; color:#ffffff !important; }
+div[data-testid="stButton"] button * { color:#ffffff !important; }
+</style>""", unsafe_allow_html=True)
 st.title("KING")
 st.caption("SOCCERSTATKING LOGIC — Tight 70s = BTTS. 50s number = Under 3.5. Neither = No Bet. Prematch only.")
 tab_new, tab_pending, tab_perf, tab_lab, tab_supabase = st.tabs(["New", "Pending", "Performance", "Lab", "Supabase"])
